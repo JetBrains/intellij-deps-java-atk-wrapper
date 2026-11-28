@@ -25,6 +25,7 @@ import javax.accessibility.AccessibleContext;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
@@ -86,6 +87,12 @@ final class NativeTestFixtures {
             tree.setRootVisible(false);
             return tree.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
         });
+    }
+
+    /** The first item of a list with the items "first" and "second". The context comes from the list. */
+    static AccessibleContext listItem() throws Exception {
+        return onEdt(() -> new JList<>(new String[] {"first", "second"})
+                .getAccessibleContext().getAccessibleChild(0).getAccessibleContext());
     }
 
     /** The contexts of the menu "File" in a menu bar and of its item "Open", in this order. */

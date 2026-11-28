@@ -111,6 +111,52 @@ static void test_collapsed_state_is_not_exposed(void) {
 }
 
 /*
+ * An item of a JList is a list item for ATK and has ATK_STATE_FOCUSABLE,
+ * although Swing gives it the label role and the states of its renderer, a
+ * JLabel. The Java layer removes the focusable state from a label without the
+ * focus, so that Orca reads the message of a dialog (IJPL-262205), and it
+ * leaves an item alone because the item is not a label here:
+ * jaw_util_get_atk_role_from_AccessibleContext turns the label role below a
+ * list into ATK_ROLE_LIST_ITEM. If that mapping goes away, an item is a
+ * focusable label, which the Java layer exists to prevent.
+ */
+static void test_list_item_is_focusable_list_item(void) {
+    jobject context = jaw_test_fixture(
+        "listItem", "()Ljavax/accessibility/AccessibleContext;");
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+
+    AtkStateSet *states = atk_object_ref_state_set(object);
+    g_assert_nonnull(states);
+
+    g_assert_cmpint(atk_object_get_role(object), ==, ATK_ROLE_LIST_ITEM);
+    g_assert_true(atk_state_set_contains_state(states, ATK_STATE_FOCUSABLE));
+
+    g_object_unref(states);
+}
+
+/*
+ * A node of a JTree is a tree item for ATK and has ATK_STATE_FOCUSABLE, for
+ * the same reason as an item of a list (IJPL-262205): its role and its states
+ * come from the renderer, a JLabel, and the native layer turns the label role
+ * below a tree into ATK_ROLE_TREE_ITEM.
+ */
+static void test_tree_node_is_focusable_tree_item(void) {
+    jobject context = jaw_test_fixture(
+        "collapsedTreeNode", "()Ljavax/accessibility/AccessibleContext;");
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+
+    AtkStateSet *states = atk_object_ref_state_set(object);
+    g_assert_nonnull(states);
+
+    g_assert_cmpint(atk_object_get_role(object), ==, ATK_ROLE_TREE_ITEM);
+    g_assert_true(atk_state_set_contains_state(states, ATK_STATE_FOCUSABLE));
+
+    g_object_unref(states);
+}
+
+/*
  * The parent of a menu item is the ATK object of its JMenu, not of the
  * JPopupMenu that holds it (IJPL-242397). The Java unit tests check the upcall
  * get_accessible_parent; this test checks that the native layer finds the ATK
@@ -142,6 +188,10 @@ int main(int argc, char **argv) {
                  test_combo_box_name_is_its_label);
     jaw_test_add("/jaw/object/collapsed-state-is-not-exposed",
                  test_collapsed_state_is_not_exposed);
+    jaw_test_add("/jaw/object/list-item-is-focusable-list-item",
+                 test_list_item_is_focusable_list_item);
+    jaw_test_add("/jaw/object/tree-node-is-focusable-tree-item",
+                 test_tree_node_is_focusable_tree_item);
     jaw_test_add("/jaw/object/menu-item-parent-is-menu",
                  test_menu_item_parent_is_menu);
 
