@@ -122,9 +122,10 @@ Tell the user:
 Every new test says what it checks and why, as `test-docs` describes for its language.
 
 These skills write and run tests; they do not commit. Commit only when the user asks, and follow `git-commit`
-then:
+and `test-commits` then:
 
-- The tests go into the commit of the change they cover. Tests for a change that is already committed go into
-  their own commit with the ticket of that change; its body starts with `A test commit for <sha>.`
-- The body names the tests that protect the change and what stays untested. It describes the change, not the
+- The change and its tests are two commits: first the change, then the tests, with the ticket of that change.
+  `test-commits` says what goes into which commit. The body of the commit of tests starts with
+  `A test commit for <sha>.`
+- That body names the tests that protect the change and what stays untested. It describes the change, not the
   session: no runs of the session, no machine, no "not run here".
