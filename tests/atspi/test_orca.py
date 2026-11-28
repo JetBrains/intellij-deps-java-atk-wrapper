@@ -26,8 +26,9 @@ import pytest
 
 from conftest import (
     DIALOG_CANCEL_NAME, DIALOG_CHECK_BOX_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, FRAME_NAME,
-    KEY_DOWN, KEY_ESCAPE, KEY_F10, KEY_LEFT, KEY_RIGHT, KEY_SPACE, KEY_TAB, close_dialog,
-    focus_show_dialog_button, late_wrapper_application, press, press_for_focus, wait_for, window_is_active,
+    KEY_DOWN, KEY_ESCAPE, KEY_F10, KEY_LEFT, KEY_RIGHT, KEY_SPACE, KEY_TAB, close_dialog, find_descendant,
+    focus_show_dialog_button, has_focus, late_wrapper_application, press, press_for_focus, wait_for,
+    window_is_active,
 )
 from orca_speech import start_orca
 
@@ -43,6 +44,14 @@ MENU_STEPS = (
     # The submenu closes. Swing fires no focus event here; the menu selection listener of AtkWrapper does.
     (KEY_LEFT, "Left", "Recent", "recent"),
 )
+
+# The components of AtspiTestApp in the order of the Tab key. The button has the focus when the window opens. The
+# combo box takes its name from its label, see COMBO_BOX_LABEL and COMBO_BOX_SELECTED_ITEM there: the selected item
+# is the second of three.
+BUTTON_NAME = "First"
+TEXT_FIELD_NAME = "Unicode text"
+COMBO_BOX_NAME = "Size:"
+COMBO_BOX_SELECTED_ITEM = "Medium"
 
 # What Orca must say when the focus moves into the confirmation dialog of AtspiTestApp: what it is, and the
 # part of the phrase. The message of the dialog has no word of its title or of a button, see DIALOG_MESSAGE in
@@ -115,6 +124,55 @@ def test_orca_announces_menu_navigation(app, journal, orca):
         # Close the menu, also after a failed step, so that the application is left without an open popup.
         press(KEY_ESCAPE)
         press(KEY_ESCAPE)
+
+
+def test_orca_says_selected_item_of_combo_box(app, journal, orca):
+    """Checks: when the Tab key moves the focus to a labeled combo box, Orca says the label and the selected
+    item, also when the selected item is not the first one of the list.
+
+    Why (Swing, Orca, wrapper): the name of a combo box is its label (IJPL-262106), so Orca gets the selected
+    item only from the selected children of the combo box. Swing answers `isAccessibleChildSelected` of a combo
+    box for the index of the item, and the wrapper counted the selected children with it: the count was 0 for
+    every item but the first one. Orca 50 then said "Size: combo box" and not the item. No lower-level test
+    sees what Orca makes of the count.
+    """
+    button = wait_for(
+        lambda: find_descendant(app.frame, BUTTON_NAME),
+        "the button '%s' below the frame" % BUTTON_NAME,
+        journal=journal,
+    )
+    # The menu of the test before gives the focus back to the button when it closes.
+    wait_for(
+        lambda: has_focus(button),
+        "the focus on the button '%s'" % BUTTON_NAME,
+        journal=journal,
+    )
+
+    events_before = len(journal.events)
+    press(KEY_TAB)
+    wait_for(
+        lambda: _focused_since(journal, events_before, TEXT_FIELD_NAME),
+        "the first key Tab: %s from '%s'" % (FOCUSED, TEXT_FIELD_NAME),
+        journal=journal,
+    )
+    # Orca says the keys and the focus changes of the steps before late. They must not mix with the combo box.
+    orca.wait_until_quiet()
+
+    events_before = len(journal.events)
+    speech_before = orca.mark()
+    press(KEY_TAB)
+    wait_for(
+        lambda: _focused_since(journal, events_before, COMBO_BOX_NAME),
+        "the second key Tab: %s from '%s'" % (FOCUSED, COMBO_BOX_NAME),
+        journal=journal,
+    )
+    for phrase in ("size", COMBO_BOX_SELECTED_ITEM):
+        orca.wait_for_phrase(
+            phrase,
+            mark=speech_before,
+            what="Orca to say '%s' after the focus moved to the combo box '%s'" % (phrase, COMBO_BOX_NAME),
+            journal=journal,
+        )
 
 
 def _wait_for_dialog_phrases(orca, speech_before, journal):

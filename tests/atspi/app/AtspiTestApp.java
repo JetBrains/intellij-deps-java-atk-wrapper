@@ -28,6 +28,7 @@ import java.util.List;
 import javax.accessibility.AccessibleContext;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
@@ -60,6 +61,10 @@ public final class AtspiTestApp {
      */
     static final String UNICODE_TEXT = "A\uD83D\uDE00B";
     static final String UNICODE_TEXT_FIELD_NAME = "Unicode text";
+
+    /** The label of the combo box, which gives the combo box its name, and its selected item, the second of three. */
+    static final String COMBO_BOX_LABEL = "Size:";
+    static final String COMBO_BOX_SELECTED_ITEM = "Medium";
 
     /**
      * The confirmation dialog, see {@link #confirmationDialog}: the button of the test window that opens it, its
@@ -104,6 +109,14 @@ public final class AtspiTestApp {
             JTextField unicodeField = new JTextField(UNICODE_TEXT, 10);
             unicodeField.getAccessibleContext().setAccessibleName(UNICODE_TEXT_FIELD_NAME);
             panel.add(unicodeField);
+
+            // A labeled combo box whose selected item is not the first one, for the selected item of test_orca.py.
+            JComboBox<String> sizeComboBox = new JComboBox<>(new String[] {"Small", COMBO_BOX_SELECTED_ITEM, "Large"});
+            sizeComboBox.setSelectedItem(COMBO_BOX_SELECTED_ITEM);
+            JLabel sizeLabel = new JLabel(COMBO_BOX_LABEL);
+            sizeLabel.setLabelFor(sizeComboBox);
+            panel.add(sizeLabel);
+            panel.add(sizeComboBox);
 
             // File -> Open, Recent -> Project: a menu with a submenu, for the keyboard navigation of test_orca.py.
             JMenu recentMenu = new JMenu("Recent");
