@@ -21,6 +21,7 @@ package org.GNOME.Accessibility;
 
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleRole;
 import javax.accessibility.AccessibleSelection;
 import javax.accessibility.AccessibleState;
 import javax.accessibility.AccessibleStateSet;
@@ -149,6 +150,13 @@ public class AtkSelection {
         }
 
         return AtkUtil.invokeInSwingAndWait(() -> {
+            // The selected child of a combo box is an item of its popup list, not one of its children, and Swing
+            // compares the argument of isAccessibleChildSelected with the index of the selected item. A count
+            // over the children is then 1 only when the first item is selected.
+            if (ac.getAccessibleRole() == AccessibleRole.COMBO_BOX) {
+                return accessibleSelection.getAccessibleSelectionCount();
+            }
+
             int count = 0;
             for (int i = 0; i < ac.getAccessibleChildrenCount(); i++) {
                 if (accessibleSelection.isAccessibleChildSelected(i)) {
