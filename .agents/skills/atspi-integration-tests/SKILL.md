@@ -36,9 +36,17 @@ before writing a test.
   to the component that had it before; wait for that before a test that moves the focus.
 - `press(keysym)`: sends a real key through the X server, with the `KEY_…` keysyms. Wait for the event of a key
   before the next key, or the events of two keys arrive together and a test takes the wrong one.
-- `FRAME_NAME`, `find_frame()`, `find_descendant(root, name)`, `application_environment()`.
+- `press_for_focus(key, key_name, name, journal)`: `press`, then waits for the focus event of the component with
+  that name and returns it. `give_focus(accessible, name, journal)` gives the focus the way a client does, for the
+  setup of a test.
+- `FRAME_NAME`, `find_frame()`, `find_window(name, process_id)`, `find_descendant(root, name)`,
+  `application_environment()`.
 - `start_application(arguments, stdin, subdirectory)`: an application of its own for a test that cannot share
   `app`, for example a test of how the application exits. Its log goes into the subdirectory of the log directory.
+- The confirmation dialog of `AtspiTestApp`, with a title, a message in a label, a check box and two buttons:
+  `focus_show_dialog_button(app, journal)`, then the key Space opens it from the window; `close_dialog(app,
+  journal)` in a `finally` closes it and puts the focus back on the first button. The `DIALOG_…` constants are
+  its names.
 
 Tests are in `test_atspi.py`. Its last test reads the output of the application for sanitizer messages and
 checks that the application still runs: keep it last.

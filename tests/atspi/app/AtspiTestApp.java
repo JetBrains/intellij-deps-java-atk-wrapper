@@ -16,18 +16,28 @@
  * along with this library; if not, see <https://www.gnu.org/licenses/>.
  */
 
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Frame;
+import java.awt.event.KeyEvent;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import javax.accessibility.AccessibleContext;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.LayoutFocusTraversalPolicy;
 import javax.swing.SwingUtilities;
 
 /**
@@ -48,6 +58,18 @@ public final class AtspiTestApp {
      */
     static final String UNICODE_TEXT = "A\uD83D\uDE00B";
     static final String UNICODE_TEXT_FIELD_NAME = "Unicode text";
+
+    /**
+     * The confirmation dialog, see {@link #confirmationDialog}: the button of the test window that opens it, its
+     * title, its message, its check box and its buttons. The message has no word of a button or of the title, so
+     * that a test can tell in the speech of a screen reader which of them it hears.
+     */
+    static final String SHOW_DIALOG_BUTTON = "Show dialog";
+    static final String DIALOG_TITLE = "Accessibility Support";
+    static final String DIALOG_MESSAGE = "Assistive tools detected. Do you want support for them?";
+    static final String DIALOG_CHECK_BOX = "Optimize behavior for screen readers";
+    static final String DIALOG_ENABLE_BUTTON = "Enable";
+    static final String DIALOG_CANCEL_BUTTON = "Cancel";
 
     /** The argument that makes the application run {@link #exitAfterDialog()} and not show the test window. */
     static final String EXIT_AFTER_DIALOG = "exit-after-dialog";
@@ -85,10 +107,63 @@ public final class AtspiTestApp {
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             frame.setJMenuBar(menuBar);
             frame.setContentPane(panel);
+
+            // Opens the confirmation dialog, for the dialog tests of test_atspi.py and test_orca.py. It is the
+            // last component of the window: the tests give it the focus, they do not reach it with the Tab key.
+            JButton showDialogButton = new JButton(SHOW_DIALOG_BUTTON);
+            showDialogButton.addActionListener(event -> confirmationDialog(frame).setVisible(true));
+            panel.add(showDialogButton);
+
             frame.pack();
             frame.setLocationRelativeTo(null);
             frame.setVisible(true);
         });
+    }
+
+    /**
+     * Builds a modal dialog with the parts of the dialog that an IDE shows at its first start with a screen
+     * reader: a title, a message in a label, a check box, and the buttons {@link #DIALOG_ENABLE_BUTTON}, which has
+     * the focus when the dialog opens, and {@link #DIALOG_CANCEL_BUTTON}. A button and the key Escape close it.
+     * <p>
+     * The Tab key goes from the buttons to the message and then to the check box. Swing leaves a label out of
+     * the Tab order, and an application can put a text into it for the user of a screen reader.
+     */
+    private static JDialog confirmationDialog(Frame owner) {
+        JDialog dialog = new JDialog(owner, DIALOG_TITLE, true);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+
+        JLabel message = new JLabel(DIALOG_MESSAGE);
+        JPanel messagePanel = new JPanel(new BorderLayout());
+        messagePanel.add(message, BorderLayout.NORTH);
+        messagePanel.add(new JCheckBox(DIALOG_CHECK_BOX, true), BorderLayout.SOUTH);
+
+        JButton enableButton = new JButton(DIALOG_ENABLE_BUTTON);
+        enableButton.addActionListener(event -> dialog.dispose());
+        JButton cancelButton = new JButton(DIALOG_CANCEL_BUTTON);
+        cancelButton.addActionListener(event -> dialog.dispose());
+        JPanel buttonPanel = new JPanel();
+        buttonPanel.add(enableButton);
+        buttonPanel.add(cancelButton);
+
+        dialog.add(messagePanel, BorderLayout.CENTER);
+        dialog.add(buttonPanel, BorderLayout.SOUTH);
+        dialog.getRootPane().setDefaultButton(enableButton);
+        dialog.getRootPane().registerKeyboardAction(event -> dialog.dispose(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.setFocusTraversalPolicy(new LayoutFocusTraversalPolicy() {
+            @Override
+            protected boolean accept(Component component) {
+                return component == message || super.accept(component);
+            }
+
+            @Override
+            public Component getDefaultComponent(Container container) {
+                return enableButton;
+            }
+        });
+        dialog.pack();
+        dialog.setLocationRelativeTo(owner);
+        return dialog;
     }
 
     /**
