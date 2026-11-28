@@ -46,6 +46,7 @@ jni/tests/classes
 jni/tests/classes.stamp
 jni/tests/test-jaw-object
 jni/tests/test-jaw-cleanup
+jni/tests/test-jaw-key-listener
 jni/tests/*.log
 jni/tests/*.trs
 

@@ -27,7 +27,9 @@ public ATK API. Every call into Java is a real JNI upcall; nothing is mocked.
 
 Tests are in `jni/tests/test-jaw-object.c`; a new program goes into `check_PROGRAMS` of `jni/tests/Makefile.am`.
 `jni/tests/test-jaw-cleanup.c` is a program of its own for the state after `jaw_impl_keep_instances`, which no
-other test can share: add a test there only if it needs that state.
+other test can share: add a test there only if it needs that state. `jni/tests/test-jaw-key-listener.c` is a
+program of its own for the key listeners of ATK and the accessibility bus: its test starts a `dbus-daemon` and
+ends it, and after that no key listener of the process gets a key.
 
 ## What can be tested
 

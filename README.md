@@ -83,7 +83,8 @@ an error, and `--disable-java-tests` turns the tests off, for example in an offl
 loads `libatk-wrapper.so` into it and checks the ATK objects that the native layer builds for Swing components: their
 names, roles, states and parents, as the AT-SPI bridge reads them. The calls between C and Java are real JNI calls;
 the AT-SPI bridge is never loaded, so the tests need no display and no AT-SPI bus. They need Linux, ATK and
-`libjvm.so`, which `configure` looks for in `JAVA_HOME/lib/server`; `JVM_LIBDIR=<dir>` points it elsewhere.
+`libjvm.so`, which `configure` looks for in `JAVA_HOME/lib/server`; `JVM_LIBDIR=<dir>` points it elsewhere. The test
+of the key listeners starts a `dbus-daemon` of its own and reports a skip when that program is not installed.
 `--enable-native-tests=auto`, the default, turns the tests off with a warning when one of them is missing, for
 example on macOS; `--enable-native-tests=yes` makes this an error, and `--disable-native-tests` turns them off. Each
 test program writes `TEST-native-<program>.xml` next to the Java reports. `JAW_TEST_JVM_OPTIONS` adds JVM options to

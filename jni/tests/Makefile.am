@@ -26,7 +26,7 @@ JUNIT_REPORTS_ABS_DIR = \
 
 if NATIVE_TESTS
 
-check_PROGRAMS = test-jaw-object test-jaw-cleanup
+check_PROGRAMS = test-jaw-object test-jaw-cleanup test-jaw-key-listener
 TESTS = $(check_PROGRAMS)
 check_DATA = classes.stamp
 
@@ -60,6 +60,8 @@ endif
 test_jaw_object_SOURCES = test-jaw-object.c jaw-test-jvm.c jaw-test-jvm.h
 # A program of its own: its test changes the lifetime of every later instance of the process.
 test_jaw_cleanup_SOURCES = test-jaw-cleanup.c jaw-test-jvm.c jaw-test-jvm.h
+# A program of its own: after its test the accessibility bus is gone, and no key listener of the process gets a key.
+test_jaw_key_listener_SOURCES = test-jaw-key-listener.c jaw-test-jvm.c jaw-test-jvm.h
 
 # --merge: the TAP driver reads stderr together with the TAP stream. The log then has what a test case wrote
 # to stderr before the result of that test case, not at the start of the log.
