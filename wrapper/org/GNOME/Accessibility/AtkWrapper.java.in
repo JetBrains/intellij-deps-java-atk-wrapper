@@ -152,6 +152,10 @@ public class AtkWrapper {
         public void dispatchKeyEvent(AtkKeyEvent e) {
             AtkWrapper.dispatchKeyEvent(e);
         }
+
+        public boolean emitAnnouncement(AccessibleContext ac, String message, boolean assertive) {
+            return AtkWrapper.emitAnnouncement(ac, message, assertive);
+        }
     };
 
     private static AccessibleContext dereference(WeakReference<AccessibleContext> reference) {
@@ -1097,6 +1101,41 @@ public class AtkWrapper {
     private native static void boundsChanged(AccessibleContext ac);
 
     private native static void dispatchKeyEvent(AtkKeyEvent e);
+
+    private native static boolean emitAnnouncement(AccessibleContext ac, String message, boolean assertive);
+
+    /**
+     * Sends a message that the assistive technology presents to the user.
+     *
+     * <p>The message goes as the ATK signal {@code notification}. AT-SPI sends it as the
+     * {@code object:announcement} event. ATK before 2.50 has the signal {@code announcement}
+     * instead, and that signal has no politeness.
+     *
+     * @param ac        the context that the message relates to
+     * @param message   the text to present
+     * @param assertive true to present the message immediately, false to present it after the current output
+     * @return true if the wrapper sent the message to ATK. The result is false if accessibility is not active,
+     * if ATK is older than 2.46, or if an argument is null or empty.
+     */
+    public static boolean announce(AccessibleContext ac, String message, boolean assertive) {
+        if (!accessibilityEnabled) {
+            return false;
+        }
+        return sendAnnouncement(ac, message, assertive);
+    }
+
+    /**
+     * Does what {@link #announce} does, without the check that accessibility is active. Unit tests call it, because
+     * they run without the native library.
+     */
+    static boolean sendAnnouncement(AccessibleContext ac, String message, boolean assertive) {
+        if (ac == null || message == null || message.isEmpty()) {
+            return false;
+        }
+
+        AtkWrapperDisposer.getInstance().addRecord(ac);
+        return nativeBridge.emitAnnouncement(ac, message, assertive);
+    }
 
     /**
      * Keeps the text of the last focused editable text component.
