@@ -108,6 +108,7 @@ EVENT_TYPES = (
     "object:text-caret-moved",
     "object:text-changed:insert",
     "object:text-changed:delete",
+    "object:announcement",
 )
 
 # X11 keysyms for `press`, see keysymdef.h.
