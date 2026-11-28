@@ -250,6 +250,8 @@ public class AtkWrapper {
                          * 3. arg3 - the new text inserted.
                          */
                         nativeBridge.emitSignal(ac, AtkSignal.TEXT_PROPERTY_CHANGED_INSERT, args);
+                    } else if (newValue instanceof Integer position && TextSnapshot.emitChange(ac, position)) {
+                        // The snapshot of the old text gave the inserted or removed text.
                     } else if (newValue instanceof Integer) { // real insertion or deletion event that Swing components send
                         Object[] args = new Object[1];
                         args[0] = newValue; // the position (character offset) of the insertion or deletion
@@ -441,6 +443,10 @@ public class AtkWrapper {
                 if (role == AccessibleRole.TREE && newValue == AccessibleState.FOCUSED) {
                     dispatchFocusEvent(o);
                     return;
+                }
+
+                if (newValue == AccessibleState.FOCUSED) {
+                    TextSnapshot.remember(ac);
                 }
 
                 if (role != null) {
@@ -959,6 +965,7 @@ public class AtkWrapper {
      * descendant. Unit tests call it between tests.
      */
     static void forgetFocusHistory() {
+        TextSnapshot.forget();
         oldSourceContextRef = null;
         savedSourceContextRef = null;
         oldPaneContextRef = null;
@@ -1090,6 +1097,110 @@ public class AtkWrapper {
     private native static void boundsChanged(AccessibleContext ac);
 
     private native static void dispatchKeyEvent(AtkKeyEvent e);
+
+    /**
+     * Keeps the text of the last focused editable text component.
+     *
+     * <p>Swing reports a text change with the offset only, and it reports the change after the document changed.
+     * Then ATK cannot get the removed text, and the assistive technology cannot read it. With the old text,
+     * the wrapper finds the removed or inserted text and sends it with {@code text_remove} or {@code text_insert}.
+     *
+     * <p>The wrapper keeps the text of one component only, to limit the memory. Call the methods on the EDT.
+     */
+    static final class TextSnapshot {
+        private static final int MAX_LENGTH = 1_000_000;
+
+        private static WeakReference<AccessibleContext> context;
+        private static String text;
+
+        private TextSnapshot() {
+        }
+
+        /**
+         * Keeps the current text of {@code ac}, or forgets the snapshot if {@code ac} is not an editable text.
+         */
+        static void remember(AccessibleContext ac) {
+            String current = readText(ac);
+            context = current != null ? new WeakReference<>(ac) : null;
+            text = current;
+        }
+
+        /** Forgets the snapshot. */
+        static void forget() {
+            context = null;
+            text = null;
+        }
+
+        /**
+         * Sends the text change at {@code position} of {@code ac} with its text, and keeps the new text.
+         *
+         * @return false if the wrapper has no snapshot of {@code ac} or the snapshot does not match the change.
+         * Then the caller sends the change without its text.
+         */
+        static boolean emitChange(AccessibleContext ac, int position) {
+            String old = dereference(context) == ac ? text : null;
+            remember(ac);
+            String current = text;
+            if (old == null || current == null || position < 0) {
+                return false;
+            }
+
+            int removedLength = old.length() - current.length();
+            if (removedLength == 0) {
+                // The same length is not an insertion or a deletion. The signal without text ignores it too.
+                return true;
+            }
+            if (removedLength > 0) {
+                if (!isSameAround(old, current, position, removedLength)) {
+                    return false;
+                }
+                emitWithText(ac, AtkSignal.TEXT_PROPERTY_CHANGED_DELETE, old, position, removedLength);
+                return true;
+            }
+
+            int insertedLength = -removedLength;
+            if (!isSameAround(current, old, position, insertedLength)) {
+                return false;
+            }
+            emitWithText(ac, AtkSignal.TEXT_PROPERTY_CHANGED_INSERT, current, position, insertedLength);
+            return true;
+        }
+
+        /**
+         * Emits {@code signal} for the {@code length} {@code char}s of {@code text} at {@code position}. ATK counts
+         * the offset and the length in characters, and a character outside the BMP takes two {@code char}s.
+         */
+        private static void emitWithText(AccessibleContext ac, int signal, String text, int position, int length) {
+            String changed = text.substring(position, position + length);
+            nativeBridge.emitSignal(ac, signal, new Object[] {
+                    text.codePointCount(0, position), changed.codePointCount(0, changed.length()), changed});
+        }
+
+        /**
+         * Returns true if {@code shorter} is {@code longer} without the {@code length} characters at {@code position}.
+         */
+        private static boolean isSameAround(String longer, String shorter, int position, int length) {
+            return position + length <= longer.length() &&
+                   longer.regionMatches(0, shorter, 0, position) &&
+                   longer.regionMatches(position + length, shorter, position, shorter.length() - position);
+        }
+
+        private static String readText(AccessibleContext ac) {
+            if (ac == null) {
+                return null;
+            }
+            AccessibleText accessibleText = ac.getAccessibleText();
+            if (!(accessibleText instanceof AccessibleEditableText editableText)) {
+                return null;
+            }
+            int count = accessibleText.getCharCount();
+            if (count < 0 || count > MAX_LENGTH) {
+                return null;
+            }
+            String result = editableText.getTextRange(0, count);
+            return result != null && result.length() == count ? result : null;
+        }
+    }
 
 
     // JNI upcalls section
