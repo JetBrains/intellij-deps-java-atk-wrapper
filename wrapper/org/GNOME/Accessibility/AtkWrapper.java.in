@@ -1279,6 +1279,12 @@ public class AtkWrapper {
             if (count < 0 || count > MAX_LENGTH) {
                 return null;
             }
+            if (count == 0) {
+                // Swing returns null, not an empty string, for an empty range. An empty text is still a snapshot:
+                // without it, the deletion of the last character and the first character of an empty field would
+                // go without their text.
+                return "";
+            }
             String result = editableText.getTextRange(0, count);
             return result != null && result.length() == count ? result : null;
         }
