@@ -884,11 +884,19 @@ static gint get_int_value(JNIEnv *jniEnv, jobject o) {
 }
 
 /**
- * Converts a Java object to its string representation.
+ * Converts a Java object to its string representation in UTF-8.
+ *
+ * The string does not come from GetStringUTFChars: that function returns
+ * modified UTF-8, where a character outside the BMP is two surrogates of
+ * three bytes each. The AT-SPI bridge rejects such a string and sends an
+ * empty one.
  *
  * Explicitly manages a JNI local reference frame using
  * PushLocalFrame/PopLocalFrame; all local references are released
  * before the function returns.
+ *
+ * Returns: A newly allocated string, or NULL. The caller frees it with
+ * g_free().
  */
 static gchar *get_string_value(JNIEnv *jniEnv, jobject o) {
     JAW_DEBUG("%p, %p", jniEnv, o);
@@ -924,14 +932,10 @@ static gchar *get_string_value(JNIEnv *jniEnv, jobject o) {
         return NULL;
     }
 
-    const char *nativeStr = (*jniEnv)->GetStringUTFChars(jniEnv, jstr, NULL);
-    if (!nativeStr) {
-        g_debug("%s: nativeStr is NULL", G_STRFUNC);
-        (*jniEnv)->PopLocalFrame(jniEnv, NULL);
-        return NULL;
+    gchar *result = jaw_util_jstring_to_utf8_gchar(jniEnv, jstr);
+    if (result == NULL) {
+        g_debug("%s: Failed to convert the string to UTF-8", G_STRFUNC);
     }
-    gchar *result = g_strdup(nativeStr);
-    (*jniEnv)->ReleaseStringUTFChars(jniEnv, jstr, nativeStr);
 
     (*jniEnv)->PopLocalFrame(jniEnv, NULL);
 
@@ -1007,8 +1011,10 @@ static gboolean signal_emit_handler(gpointer p) {
         }
         gchar *insert_text = get_string_value(jniEnv, objectArrayElement2);
 
+        // The text is NULL when it has no UTF-8 form: an unpaired surrogate.
         g_signal_emit_by_name(atk_obj, "text_insert", insert_position,
-                              insert_length, insert_text);
+                              insert_length,
+                              insert_text != NULL ? insert_text : "");
 
         g_free(insert_text);
         break;
@@ -1035,8 +1041,10 @@ static gboolean signal_emit_handler(gpointer p) {
         }
         gchar *delete_text = get_string_value(jniEnv, objectArrayElement2);
 
+        // The text is NULL when it has no UTF-8 form: an unpaired surrogate.
         g_signal_emit_by_name(atk_obj, "text_remove", delete_position,
-                              delete_length, delete_text);
+                              delete_length,
+                              delete_text != NULL ? delete_text : "");
 
         g_free(delete_text);
         break;
