@@ -31,6 +31,9 @@ import javax.accessibility.AccessibleStateSet;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JTextPane;
+import javax.swing.JTree;
+import javax.swing.tree.DefaultTreeModel;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -82,6 +85,45 @@ class LabelStatesTest extends AtkTestBase {
     }
 
     /**
+     * Checks: a text pane that reports the label role does not report {@code FOCUSABLE} without the focus, although
+     * Swing reports the state for it.
+     * <p>
+     * Why (Swing, Orca, wrapper): the removal follows the role and not the class {@code JLabel}. An application can
+     * show the message of a dialog in a read-only text pane whose context reports the label role, as the message
+     * dialog of the IntelliJ Platform does. Swing reports such a pane as focusable, like a label, and Orca 50 then
+     * does not read it as the static text of the dialog ({@code Utilities.unrelated_labels}).
+     */
+    @Test
+    void textPaneWithLabelRoleIsNotFocusable() throws Exception {
+        AccessibleContext context = onEdt(() -> {
+            JTextPane pane = new JTextPane() {
+                @Override
+                public AccessibleContext getAccessibleContext() {
+                    if (accessibleContext == null) {
+                        accessibleContext = new AccessibleJEditorPane() {
+                            @Override
+                            public AccessibleRole getAccessibleRole() {
+                                return AccessibleRole.LABEL;
+                            }
+                        };
+                    }
+                    return accessibleContext;
+                }
+            };
+            pane.setText("Do you want to continue?");
+            pane.setEditable(false);
+            return pane.getAccessibleContext();
+        });
+        assertTrue(onEdt(context::getAccessibleStateSet).contains(AccessibleState.FOCUSABLE),
+                "setup: Swing must report the text pane as focusable");
+
+        List<AccessibleState> states = states(context);
+
+        assertFalse(states.contains(AccessibleState.FOCUSABLE));
+        assertTrue(states.contains(AccessibleState.ENABLED));
+    }
+
+    /**
      * Checks: a label that has the focus keeps {@code FOCUSABLE}.
      * <p>
      * Why (wrapper): an application can give the focus to a label, for example to let a screen reader user
@@ -97,6 +139,25 @@ class LabelStatesTest extends AtkTestBase {
 
         assertTrue(states.contains(AccessibleState.FOCUSABLE));
         assertTrue(states.contains(AccessibleState.FOCUSED));
+    }
+
+    /**
+     * Checks: the state set of a label still has {@code FOCUSABLE} after the wrapper took the exposed states from
+     * it, and the exposed states do not have it.
+     * <p>
+     * Why (wrapper): the wrapper filters a copy. A context can keep its state set and return the same object every
+     * time. A state removed from that object would be missing for the application as well, and it would stay
+     * missing when the label gets the focus, where the wrapper must report it.
+     */
+    @Test
+    void stateSetOfTheContextKeepsFocusable() throws Exception {
+        AccessibleContext context = onEdt(() -> new JLabel("Do you want to continue?").getAccessibleContext());
+        AccessibleStateSet stateSet = onEdt(context::getAccessibleStateSet);
+
+        List<AccessibleState> states = Arrays.asList(AtkObject.exposedStates(context, stateSet));
+
+        assertFalse(states.contains(AccessibleState.FOCUSABLE));
+        assertTrue(stateSet.contains(AccessibleState.FOCUSABLE));
     }
 
     /**
@@ -120,6 +181,22 @@ class LabelStatesTest extends AtkTestBase {
     @Test
     void listItemStaysFocusable() throws Exception {
         AccessibleContext context = onEdt(() -> new JList<>(new String[] {"first", "second"})
+                .getAccessibleContext().getAccessibleChild(0).getAccessibleContext());
+
+        assertSame(AccessibleRole.LABEL, onEdt(context::getAccessibleRole));
+        assertTrue(states(context).contains(AccessibleState.FOCUSABLE));
+    }
+
+    /**
+     * Checks: a node of a {@code JTree} has the label role and keeps {@code FOCUSABLE}.
+     * <p>
+     * Why (Swing, wrapper): the node takes its role and its states from the renderer, a {@code JLabel}, as an item
+     * of a {@code JList} does. The native layer exposes it as a tree item, not as a label, so it is not static text
+     * and the removal must not apply.
+     */
+    @Test
+    void treeNodeStaysFocusable() throws Exception {
+        AccessibleContext context = onEdt(() -> new JTree(new DefaultTreeModel(createTreeModelRoot()))
                 .getAccessibleContext().getAccessibleChild(0).getAccessibleContext());
 
         assertSame(AccessibleRole.LABEL, onEdt(context::getAccessibleRole));
