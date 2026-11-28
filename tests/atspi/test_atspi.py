@@ -282,10 +282,16 @@ def test_text_with_emoji_is_read_in_characters(text_field):
 
 def test_erasing_emoji_removes_one_character(text_field, journal):
     """Checks: BackSpace behind the emoji removes the whole emoji and delivers `object:text-changed:delete`
-    with the offset 1 and the length 1; the text is then "AB" with two characters and the caret at the offset 1.
+    with the offset 1, the length 1 and the emoji as its text; the text is then "AB" with two characters and the
+    caret at the offset 1.
 
-    Why (Swing, wrapper): Swing removes both `char`s of a surrogate pair at once
+    Why (Swing, wrapper, ATK, Orca): Swing removes both `char`s of a surrogate pair at once
     (`DefaultEditorKit.DeletePrevCharAction`), so the document shrinks by two. For ATK one character went away.
+    The wrapper sends the removed text with the event, because Orca speaks a deleted character only from that
+    text (IJPL-261906), and the native layer must give it to ATK as UTF-8. JNI returns a string as modified
+    UTF-8, where the emoji is two surrogates of three bytes each. With such a string the event of the emoji
+    came with an empty text, and the AT-SPI bridge of at-spi2-core 2.60.4 logged `Received bad UTF-8 string
+    when emitting event`. The unit tests see the removed text only as a Java string, before this conversion.
 
     This test changes the text of the field for good, so it must stay the last of the text tests.
     """
@@ -297,6 +303,7 @@ def test_erasing_emoji_removes_one_character(text_field, journal):
     assert _text(text_field) == "AB"
     assert Atspi.Text.get_character_count(text_field) == 2
     assert (deleted.detail1, deleted.detail2) == (1, 1), TEXT_DELETED
+    assert deleted.event.any_data == EMOJI, "the text of %s" % TEXT_DELETED
     assert Atspi.Text.get_caret_offset(text_field) == 1
 
 
