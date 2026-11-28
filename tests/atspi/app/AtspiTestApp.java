@@ -20,6 +20,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Frame;
+import java.awt.Toolkit;
 import java.awt.event.KeyEvent;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -43,7 +44,8 @@ import javax.swing.SwingUtilities;
 /**
  * The Swing application of the AT-SPI integration tests in {@code tests/atspi/}. The tests start it with the
  * wrapper as its assistive technology and look at it through the AT-SPI bus. It knows nothing about the wrapper:
- * the JDK loads the wrapper from {@code javax.accessibility.assistive_technologies}, as in production.
+ * the JDK loads the wrapper from {@code javax.accessibility.assistive_technologies}, as in production. Only
+ * {@link #lateWrapper()} creates the wrapper itself.
  * <p>
  * The tests find the window by {@link #FRAME_TITLE} and the components by their names, so a change of a name here
  * needs the same change in {@code conftest.py}, {@code test_atspi.py} or {@code test_orca.py}.
@@ -71,6 +73,11 @@ public final class AtspiTestApp {
     static final String DIALOG_ENABLE_BUTTON = "Enable";
     static final String DIALOG_CANCEL_BUTTON = "Cancel";
 
+    /** The argument that makes the application run {@link #lateWrapper()} and not show the test window. */
+    static final String LATE_WRAPPER = "late-wrapper";
+    private static final String ASSISTIVE_TECHNOLOGIES_PROPERTY = "javax.accessibility.assistive_technologies";
+    private static final String WRAPPER_CLASS = "org.GNOME.Accessibility.AtkWrapper";
+
     /** The argument that makes the application run {@link #exitAfterDialog()} and not show the test window. */
     static final String EXIT_AFTER_DIALOG = "exit-after-dialog";
     static final String EXIT_TEST_DIALOG_TITLE = "Exit test dialog";
@@ -83,6 +90,10 @@ public final class AtspiTestApp {
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals(EXIT_AFTER_DIALOG)) {
             exitAfterDialog();
+            return;
+        }
+        if (args.length > 0 && args[0].equals(LATE_WRAPPER)) {
+            lateWrapper();
             return;
         }
         SwingUtilities.invokeLater(() -> {
@@ -164,6 +175,25 @@ public final class AtspiTestApp {
         dialog.pack();
         dialog.setLocationRelativeTo(owner);
         return dialog;
+    }
+
+    /**
+     * Creates the wrapper after AWT started, shows the confirmation dialog as the first window, and exits when
+     * the dialog closes. The test starts the JVM without {@code javax.accessibility.assistive_technologies}.
+     * <p>
+     * This is an IDE at its first start with a screen reader: the wrapper is not in its VM options yet, so it
+     * sets the property and creates the wrapper by its class name, and then asks the user in a dialog.
+     */
+    private static void lateWrapper() throws Exception {
+        // AWT and its event dispatch thread run before the wrapper exists.
+        Toolkit.getDefaultToolkit();
+        SwingUtilities.invokeAndWait(() -> { });
+
+        System.setProperty(ASSISTIVE_TECHNOLOGIES_PROPERTY, WRAPPER_CLASS);
+        Class.forName(WRAPPER_CLASS, false, ClassLoader.getSystemClassLoader()).getConstructor().newInstance();
+
+        SwingUtilities.invokeAndWait(() -> confirmationDialog(null).setVisible(true));
+        System.exit(0);
     }
 
     /**

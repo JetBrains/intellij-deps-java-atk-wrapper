@@ -39,9 +39,10 @@ Writing a test:
   `start_application` and a subdirectory for its log.
 - The confirmation dialog of AtspiTestApp opens from its window with `focus_show_dialog_button` and the key
   Space. A test closes it with `close_dialog` in a `finally`, which also puts the focus back on the first button
-  of the window.
+  of the window. `late_wrapper_application` runs an application that shows only this dialog.
 """
 
+import contextlib
 import os
 import subprocess
 import time
@@ -68,6 +69,10 @@ DIALOG_MESSAGE = "Assistive tools detected. Do you want support for them?"
 DIALOG_CHECK_BOX_NAME = "Optimize behavior for screen readers"
 DIALOG_ENABLE_NAME = "Enable"
 DIALOG_CANCEL_NAME = "Cancel"
+
+# AtspiTestApp with this argument creates the wrapper itself and shows only the confirmation dialog, see
+# AtspiTestApp.LATE_WRAPPER.
+LATE_WRAPPER = "late-wrapper"
 
 # The assistive technology class that the JDK loads, as in accessibility.properties.
 WRAPPER_CLASS = "org.GNOME.Accessibility.AtkWrapper"
@@ -377,12 +382,13 @@ def journal():
         log.write(events.dump() + "\n")
 
 
-def start_application(arguments=(), stdin=None, subdirectory=None):
+def start_application(arguments=(), stdin=None, subdirectory=None, assistive_technology=True):
     """Starts AtspiTestApp with the wrapper as its assistive technology, and returns the process and the path
     of `app-output.log`, which gets everything the JVM and the native layer print.
 
     The working directory and the place of the log is the log directory of the run, or its `subdirectory` for
-    an application that a test starts next to the one of the fixture `app`.
+    an application that a test starts next to the one of the fixture `app`. Without `assistive_technology` the
+    JVM starts without the wrapper, for an application that creates the wrapper itself.
     """
     log_dir = _environment("ATSPI_LOG_DIR")
     if subdirectory is not None:
@@ -393,9 +399,10 @@ def start_application(arguments=(), stdin=None, subdirectory=None):
         "-cp", _environment("ATSPI_CLASSPATH"),
         # Always on: the tests also check how the native layer uses JNI with the real threads of an application.
         "-Xcheck:jni",
-        "-Djavax.accessibility.assistive_technologies=" + WRAPPER_CLASS,
-        "AtspiTestApp",
-    ] + list(arguments)
+    ]
+    if assistive_technology:
+        command.append("-Djavax.accessibility.assistive_technologies=" + WRAPPER_CLASS)
+    command += ["AtspiTestApp"] + list(arguments)
     # The wrapper writes jaw_log.txt to the working directory when JAW_DEBUG is set.
     output_path = os.path.join(log_dir, "app-output.log")
     with open(output_path, "wb") as output:
@@ -403,6 +410,47 @@ def start_application(arguments=(), stdin=None, subdirectory=None):
             command, stdin=stdin, stdout=output, stderr=subprocess.STDOUT, cwd=log_dir, env=application_environment()
         )
     return process, output_path
+
+
+@contextlib.contextmanager
+def late_wrapper_application(journal):
+    """Runs AtspiTestApp so that it creates the wrapper itself after AWT started and shows only the
+    confirmation dialog, see AtspiTestApp.LATE_WRAPPER. Waits until the button `Enable` of the dialog reports
+    the focus, and gives the process, the application, the dialog and that event.
+
+    The dialog takes the focus from the window of the fixture `app`, so a test with it stays behind the tests
+    that send keys to that window.
+    """
+    events_before = len(journal.events)
+    process, output_path = start_application(
+        arguments=[LATE_WRAPPER], subdirectory=LATE_WRAPPER, assistive_technology=False
+    )
+    try:
+        def focused_or_exit():
+            if process.poll() is not None:
+                pytest.fail(
+                    "the application exited with code %d before its dialog got the focus, see %s"
+                    % (process.returncode, output_path)
+                )
+            return journal.find(_FOCUSED, name=DIALOG_ENABLE_NAME, detail1=1, start=events_before)
+
+        focused = wait_for(
+            focused_or_exit,
+            "%s from the button '%s' of the dialog; if the wrapper did not start, %s says why"
+            % (_FOCUSED, DIALOG_ENABLE_NAME, output_path),
+            timeout=STARTUP_TIMEOUT_S,
+            journal=journal,
+        )
+        application, dialog = wait_for(
+            lambda: find_window(DIALOG_NAME, process.pid),
+            "the dialog '%s' of the process %d on the AT-SPI desktop" % (DIALOG_NAME, process.pid),
+            journal=journal,
+        )
+        yield process, application, dialog, focused
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
 
 
 @pytest.fixture(scope="module")
