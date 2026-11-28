@@ -18,6 +18,7 @@ IDEA-12345 <subject>    # a change with a ticket: the id, then one sentence
   `IDEA-12345 fix inspections: generated files`. A test, a docs, or a cleanup commit of a ticket takes the same
   form; the body says that it is a test or a docs change. A module `AGENTS.md` can require a subsystem, and its
   rule wins.
+- A change and its tests are two commits, the change first: see `test-commits`.
 - With no ticket, the label is one of `tests`, `cleanup`, `refactor`, `docs`, `format`, `style`, `setup`, `misc`.
 - Do not use Conventional Commits (`fix(scope): …`).
 
