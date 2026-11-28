@@ -3,7 +3,7 @@ name: atspi-integration-tests
 description: >-
   Write, review and run the pytest tests in tests/atspi/ that start a real Swing application with the wrapper and
   check it through libatspi: registration on the AT-SPI desktop, window and focus events, GLib-to-EDT
-  interaction, D-Bus delivery, and the trial tests of what Orca says. Use together with the testing skill.
+  interaction, D-Bus delivery, and the tests of what Orca says. Use together with the testing skill.
 ---
 
 # AT-SPI integration tests
@@ -77,9 +77,9 @@ checks that the application still runs: keep it last.
   the assertion, in the message of the test.
 - Document every test as `test-docs` describes for Python.
 
-## What Orca says (a trial)
+## What Orca says
 
-`test_orca.py` and `orca_speech.py` are a trial of tests of what Orca says. `make check-orca` runs them, and
+`test_orca.py` and `orca_speech.py` are the tests of what Orca says. `make check-orca` runs them, and
 `make check-atspi` does not. The fixture `orca` starts Orca with settings of its own after the window is active;
 `orca_speech.py` reads the phrases from the debug log of Orca, so no audio is needed.
 

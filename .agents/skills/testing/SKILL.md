@@ -14,7 +14,7 @@ what to report. The skill of each layer describes its infrastructure and how to 
 
 - `java-unit-tests`: JUnit tests in `wrapper/test/`;
 - `native-unit-tests`: GLib tests in `jni/tests/`;
-- `atspi-integration-tests`: pytest tests in `tests/atspi/`, and the trial tests of what Orca says.
+- `atspi-integration-tests`: pytest tests in `tests/atspi/`, and the tests of what Orca says.
 
 `test-docs` describes how a test is documented in each of them.
 
@@ -32,7 +32,7 @@ what to report. The skill of each layer describes its infrastructure and how to 
 | Java unit | How the Java layer translates Swing events into the calls of `NativeBridge`, the results of the JNI upcalls, the registration of contexts with `AtkWrapperDisposer`, the static state of the Java layer | Nothing: any OS, headless, no `libatk-wrapper.so` |
 | Native unit | The ATK objects that the native layer builds for Swing components (names, roles, states, parents, interfaces), JNI contracts, resource lifetime, `-Xcheck:jni`, AddressSanitizer and UBSan | Linux, ATK, `libjvm.so` |
 | AT-SPI integration | The start of the wrapper in an application, the application and its windows on the AT-SPI desktop, real window and focus events, the calls between the GLib thread and the EDT, the delivery over D-Bus | Linux, an X server, a session bus, a window manager, Python with libatspi |
-| Orca (trial) | Parts of what Orca says after a key, see `atspi-integration-tests` | What AT-SPI needs, and the package `orca` |
+| Orca | Parts of what Orca says after a key, see `atspi-integration-tests` | What AT-SPI needs, and the package `orca` |
 | Manual | The rest of what Orca says, the IDE itself, Wayland, braille | Orca |
 
 - Test a contract at the lowest layer that observes the regression. A Java unit test runs everywhere in seconds;
@@ -41,8 +41,8 @@ what to report. The skill of each layer describes its infrastructure and how to 
 - Add a test at a higher layer only for what the lower layers cannot see, and do not repeat a lower-level test
   there to grow coverage. That the wrapper emits a signal is a Java unit test; that the signal reaches the bus is
   an AT-SPI test.
-- An AT-SPI event does not prove what Orca says. When a fix is about an announcement, say whether a trial Orca
-  test covers it, and which part remains a manual check.
+- An AT-SPI event does not prove what Orca says. When a fix is about an announcement, say whether an Orca test
+  covers it, and which part remains a manual check.
 
 ## What a test asserts
 
@@ -99,7 +99,7 @@ compiled into a temporary directory, see `java-unit-tests`.
 | `make check` | The Java unit tests, and the native unit tests where `configure` found what they need | `test-reports/TEST-junit-*.xml`, `test-reports/TEST-native-*.xml`, `jni/tests/*.log` |
 | `make check JAW_TEST_JNI_WARNINGS=fail` | The same; a message of `-Xcheck:jni` fails the test that caused it | |
 | `make check-atspi` | The AT-SPI integration tests, which `make check` does not run | `test-reports/TEST-atspi.xml`, `tests/atspi/logs/` |
-| `make check-orca` | The trial tests of what Orca says | `test-reports/TEST-atspi-orca.xml`, `tests/atspi/logs-orca/` |
+| `make check-orca` | The tests of what Orca says | `test-reports/TEST-atspi-orca.xml`, `tests/atspi/logs-orca/` |
 | `./autogen.sh --enable-sanitizers && make && make check` | The native unit tests with AddressSanitizer and UBSan; `make check-atspi` runs the application with them too | as above |
 
 - `configure` turns off a layer whose requirements are missing, with a warning, and `make check` then prints

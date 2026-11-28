@@ -1,6 +1,6 @@
 # Runs the tests for every pull request and for every push to master: the Java and the native unit tests
-# (make check) and the AT-SPI integration tests (make check-atspi). The trial tests of what Orca says
-# (make check-orca) are not a part of it.
+# (make check), the AT-SPI integration tests (make check-atspi) and the tests of what Orca says
+# (make check-orca).
 name: Tests
 
 on:
@@ -26,14 +26,16 @@ jobs:
           distribution: temurin
           java-version: '25'
 
-      # README.md lists the packages of the build, and tests/atspi/run.sh those of the AT-SPI tests.
+      # README.md lists the packages of the build, and tests/atspi/run.sh those of the AT-SPI tests. The tests
+      # of what Orca says need orca in addition.
       - name: Install the packages of the build and of the tests
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             autoconf autoconf-archive automake libtool pkg-config \
             libgirepository1.0-dev libatk1.0-dev libatk-bridge2.0-dev libdbus-1-dev \
-            xvfb xauth dbus at-spi2-core gir1.2-atspi-2.0 python3-gi python3-pytest openbox x11-utils
+            xvfb xauth dbus at-spi2-core gir1.2-atspi-2.0 python3-gi python3-pytest openbox x11-utils \
+            orca
 
       # With "yes", configure fails when a layer of tests cannot run. The default only turns that layer off,
       # and make check then passes without it.
@@ -49,6 +51,10 @@ jobs:
       - name: AT-SPI integration tests
         run: make check-atspi
 
+      # A runner has no audio device. The tests read what Orca says from its debug log.
+      - name: Tests of what Orca says
+        run: make check-orca
+
       - name: Upload the reports and the logs
         if: always()
         uses: actions/upload-artifact@v7
@@ -57,5 +63,6 @@ jobs:
           path: |
             test-reports/
             tests/atspi/logs/
+            tests/atspi/logs-orca/
             jni/tests/*.log
           if-no-files-found: ignore

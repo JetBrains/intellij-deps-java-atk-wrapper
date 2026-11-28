@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with this library; if not, see <https://www.gnu.org/licenses/>.
 
-"""What Orca says for a real Swing application with the wrapper. A trial, run by `make check-orca`.
+"""What Orca says for a real Swing application with the wrapper. `make check-orca` runs these tests.
 
 The tests of test_atspi.py check what reaches the AT-SPI bus; these check what a screen reader makes of it.
 They assert on parts of a phrase, not on whole phrases: the wording differs between the versions of Orca.
