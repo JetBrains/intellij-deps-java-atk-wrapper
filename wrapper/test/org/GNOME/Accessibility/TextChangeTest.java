@@ -19,12 +19,14 @@
 package org.GNOME.Accessibility;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.beans.PropertyChangeListener;
 import java.util.ArrayList;
 import java.util.List;
 import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleEditableText;
 import javax.accessibility.AccessibleState;
 import javax.swing.JTextField;
 import javax.swing.text.BadLocationException;
@@ -202,6 +204,90 @@ class TextChangeTest extends AtkTestBase {
                                 AtkSignal.TEXT_PROPERTY_CHANGED_DELETE, new Object[] {10, 1, "d"}),
                         RecordingNativeBridge.Call.of("emitSignal", fieldContext,
                                 AtkSignal.TEXT_PROPERTY_CHANGED_INSERT, new Object[] {10, 2, "X!"})),
+                textSignals());
+    }
+
+    /**
+     * Checks: for an empty text component, Swing answers {@code getTextRange(0, 0)} with null, not with an empty
+     * string. The test runs no wrapper code.
+     * <p>
+     * Why (Swing): {@code AccessibleJTextComponent.getTextRange} reads the document only when its two indices
+     * differ, and returns null otherwise. The wrapper reads the text of its snapshot with this method, and null
+     * is a text that it could not read. So it does not ask Swing for the text of an empty component and takes
+     * the empty string. If Swing returns an empty string one day, the wrapper needs no case of its own for an
+     * empty text.
+     */
+    @Test
+    void precondition_swingGivesNoTextForAnEmptyRange() throws Exception {
+        String range = onEdt(() -> {
+            AccessibleEditableText text = new JTextField().getAccessibleContext().getAccessibleEditableText();
+            assertEquals(0, text.getCharCount());
+            return text.getTextRange(0, 0);
+        });
+
+        assertNull(range);
+    }
+
+    /**
+     * Checks: a deletion that leaves the field empty reaches the native layer as {@code text_remove} with the
+     * removed text, as the deletion before it does.
+     * <p>
+     * Why (Swing, wrapper, Orca): Swing gives no text for an empty component (see
+     * {@link #precondition_swingGivesNoTextForAnEmptyRange}), so the wrapper had no snapshot of a field that
+     * became empty and sent that deletion as the old {@code text_changed} signal. The bus then delivered no
+     * event for it, or one with an empty text: the native layer takes the length of the old signal from the
+     * character count that it stored at the previous old signal ({@code Previous_Count} in {@code AtkWrapper.c}),
+     * and a signal with a text stores none. This is BackSpace on the last character of a field, and the
+     * deletion of a selection that holds the whole text. Orca speaks a deleted character only from the text of
+     * the event, see {@link #deletionSendsTheRemovedText}.
+     */
+    @Test
+    void deletionThatEmptiesTheFieldSendsTheRemovedText() throws Exception {
+        onEdt(() -> {
+            field.setText("ab");
+            return null;
+        });
+        focusField();
+        bridge.clear();
+
+        remove(1, 1);
+        remove(0, 1);
+
+        assertEquals(List.of(
+                        RecordingNativeBridge.Call.of("emitSignal", fieldContext,
+                                AtkSignal.TEXT_PROPERTY_CHANGED_DELETE, new Object[] {1, 1, "b"}),
+                        RecordingNativeBridge.Call.of("emitSignal", fieldContext,
+                                AtkSignal.TEXT_PROPERTY_CHANGED_DELETE, new Object[] {0, 1, "a"})),
+                textSignals());
+    }
+
+    /**
+     * Checks: in a field that is empty when it gets the focus, the first character reaches the native layer as
+     * {@code text_insert} with its text, and the deletion of this only character as {@code text_remove} with the
+     * removed text.
+     * <p>
+     * Why (Swing, wrapper): an empty field is where a user starts to type, a search field for example. The
+     * wrapper takes its snapshot when the field gets the focus, and Swing gives no text for an empty component
+     * (see {@link #precondition_swingGivesNoTextForAnEmptyRange}). Without a snapshot of the empty text, the first
+     * character went as the old signal, and its deletion too, because the field was empty again.
+     */
+    @Test
+    void emptyFieldSendsTheTextOfItsFirstCharacter() throws Exception {
+        onEdt(() -> {
+            field.setText("");
+            return null;
+        });
+        focusField();
+        bridge.clear();
+
+        insert(0, "a");
+        remove(0, 1);
+
+        assertEquals(List.of(
+                        RecordingNativeBridge.Call.of("emitSignal", fieldContext,
+                                AtkSignal.TEXT_PROPERTY_CHANGED_INSERT, new Object[] {0, 1, "a"}),
+                        RecordingNativeBridge.Call.of("emitSignal", fieldContext,
+                                AtkSignal.TEXT_PROPERTY_CHANGED_DELETE, new Object[] {0, 1, "a"})),
                 textSignals());
     }
 
