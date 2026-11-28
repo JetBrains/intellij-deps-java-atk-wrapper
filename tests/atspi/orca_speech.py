@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU Lesser General Public License
 # along with this library; if not, see <https://www.gnu.org/licenses/>.
 
-"""Starts Orca for a test and reads what it says. A trial: `make check-orca` runs it, `make check-atspi` does not.
+"""Starts Orca for a test and reads what it says. `make check-orca` runs its tests, `make check-atspi` does not.
 
 Orca writes every phrase that it sends to the speech synthesizer into its debug log, as a line with
 `SPEECH OUTPUT: '<text>'`, also when no synthesizer works. So the tests need no audio: they read the log.

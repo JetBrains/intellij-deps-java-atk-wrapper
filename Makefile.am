@@ -70,7 +70,7 @@ check-atspi: all
 	ATSPI_SANITIZER_PRELOAD='$(ASAN_RUNTIME)' \
 	$(SHELL) $(top_srcdir)/tests/atspi/run.sh
 
-# A trial: tests of what Orca says, run by `make check-orca` only. They start Orca next to the
+# The tests of what Orca says, run by `make check-orca` only. They start Orca next to the
 # application of the AT-SPI tests and read its speech from its debug log, see
 # tests/atspi/orca_speech.py. They need what check-atspi needs and the package orca. The logs go
 # to a directory of their own, because run.sh empties its log directory first. The report name

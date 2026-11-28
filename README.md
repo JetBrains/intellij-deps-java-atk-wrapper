@@ -106,7 +106,7 @@ calls between the GLib thread and the EDT, and the delivery over D-Bus. `tests/a
 session bus and a window manager for each run and lists the packages it needs; the report is
 `TEST-atspi.xml` next to the other reports, and the logs of a run are in `tests/atspi/logs/`.
 
-`make check-orca` runs a trial of tests of what Orca says, `tests/atspi/test_orca.py`. They start Orca next to the
+`make check-orca` runs the tests of what Orca says, `tests/atspi/test_orca.py`. They start Orca next to the
 application of the AT-SPI tests, press keys and read the phrases of Orca from its debug log, so they need no audio;
 they need the package `orca` in addition. The module that reads the log relies on Orca 3.36 to 50. The report is
 `TEST-atspi-orca.xml`, and the logs are in `tests/atspi/logs-orca/`. What these tests do not cover stays a manual
