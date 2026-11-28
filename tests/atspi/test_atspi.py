@@ -37,7 +37,7 @@ import pytest  # noqa: E402
 from conftest import (  # noqa: E402
     DIALOG_CANCEL_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, DIALOG_ONLY, FRAME_NAME, KEY_BACKSPACE,
     KEY_END, KEY_ESCAPE, KEY_F10, KEY_HOME, KEY_LEFT, KEY_SPACE, KEY_TAB, KEY_X, SANITIZER_MESSAGES,
-    STARTUP_TIMEOUT_S, close_dialog, find_descendant, find_window, focus_show_dialog_button, has_focus,
+    STARTUP_TIMEOUT_S, close_dialog, find_descendant, find_window, focus_show_dialog_button, give_focus, has_focus,
     late_wrapper_application, press, press_for_focus, start_application, wait_for, window_is_active,
 )
 
@@ -57,6 +57,19 @@ CARET_MOVED = "object:text-caret-moved"
 TEXT_INSERTED = "object:text-changed:insert"
 TEXT_DELETED = "object:text-changed:delete"
 CHILD_ADDED = "object:children-changed:add"
+ANNOUNCEMENT = "object:announcement"
+
+# The button of AtspiTestApp that makes the application call `AtkWrapper.announce` twice, see ANNOUNCE_BUTTON and
+# the constants below it there: first with the assertive message, which has the emoji, then with the polite one.
+# The application then prints ANNOUNCE_RESULT_MESSAGE with the results of the two calls behind it.
+ANNOUNCE_BUTTON_NAME = "Announce"
+ASSERTIVE_ANNOUNCEMENT = "Branch restored " + EMOJI
+POLITE_ANNOUNCEMENT = "Indexing finished"
+ANNOUNCE_RESULT_MESSAGE = "AtspiTestApp: announce returned "
+
+# The politeness of an announcement, which is the first detail of its event: the values of `AtkLive`.
+LIVE_POLITE = 1
+LIVE_ASSERTIVE = 2
 
 # AtspiTestApp with this argument opens a dialog, closes it and exits, see EXIT_AFTER_DIALOG,
 # EXIT_TEST_DIALOG_TITLE and DIALOG_RELEASED_MESSAGE there.
@@ -394,6 +407,93 @@ def test_label_with_the_focus_is_focusable(app, journal):
         assert states.contains(Atspi.StateType.FOCUSABLE)
     finally:
         close_dialog(app, journal)
+
+
+def _announce_results(app, lines_before):
+    """Returns the results of the two calls of `AtkWrapper.announce` as two booleans, from the last result line
+    that the application printed behind its first `lines_before` result lines, or None while it printed none."""
+    lines = app.output_lines_with((ANNOUNCE_RESULT_MESSAGE,))[lines_before:]
+    if not lines:
+        return None
+    return [result == "true" for result in lines[-1].split(ANNOUNCE_RESULT_MESSAGE, 1)[1].split()]
+
+
+def _announcements(journal, source, start):
+    """Returns the `object:announcement` events that `source` sent after `start`, in the order of arrival."""
+    return [
+        event for event in journal.events[start:] if event.type.startswith(ANNOUNCEMENT) and event.source == source
+    ]
+
+
+def test_announcements_of_the_application_are_on_the_bus(app, journal):
+    """Checks: when the application calls `AtkWrapper.announce` for a component, the calls return true and the
+    bus delivers one `object:announcement` from that component for each call, in the order of the calls, with
+    the message as its text, also for a message with a character outside the BMP. With at-spi2-core 2.50 or
+    later the first detail of the event is the politeness: assertive for the first message, polite for the
+    second.
+
+    Why (wrapper, ATK, Orca): with this call an application makes a screen reader say a text that is not the
+    text of the focused component, such as the result of an action (IJPL-261918). The native layer looks up
+    the ATK signal at run time, `notification` since ATK 2.50 and `announcement` since 2.46, converts the
+    message to UTF-8 and emits the signal on the GLib thread; the AT-SPI bridge sends it as this event. Orca
+    50.3 presents the text of the event (`_on_announcement` in `scripts/default.py`) and takes its priority
+    from the first detail (`_get_priority` in `event_manager.py`). The unit tests replace the native layer, and
+    the native tests have no GLib main loop and no bridge, so the native part of the call runs only here.
+
+    Why (test setup): ATK before 2.46 has neither signal. `AtkWrapper.announce` then returns false, the wrapper
+    sent nothing, and the test is skipped. Only the signal `notification` carries a politeness, so the test
+    checks it where ATK is 2.50 or later. ATK comes with at-spi2-core, as libatspi does, and
+    `Atspi.get_version` exists since that version.
+    """
+    wait_for(
+        lambda: window_is_active(app.frame),
+        "setup: the state `active` of the window '%s'" % FRAME_NAME,
+        journal=journal,
+    )
+    button = wait_for(
+        lambda: find_descendant(app.frame, ANNOUNCE_BUTTON_NAME),
+        "setup: the button '%s' below the frame" % ANNOUNCE_BUTTON_NAME,
+        journal=journal,
+    )
+    first_button = wait_for(
+        lambda: find_descendant(app.frame, BUTTON_NAME),
+        "setup: the button '%s' below the frame" % BUTTON_NAME,
+        journal=journal,
+    )
+    give_focus(button, ANNOUNCE_BUTTON_NAME, journal)
+    lines_before = len(app.output_lines_with((ANNOUNCE_RESULT_MESSAGE,)))
+    events_before = len(journal.events)
+    try:
+        press(KEY_SPACE)
+        results = wait_for(
+            lambda: _announce_results(app, lines_before),
+            "the line '%s...' of the application after the key Space on the button '%s'; if the application "
+            "could not call `AtkWrapper.announce`, app-output.log says why"
+            % (ANNOUNCE_RESULT_MESSAGE, ANNOUNCE_BUTTON_NAME),
+            journal=journal,
+        )
+        if results == [False, False]:
+            pytest.skip(
+                "`AtkWrapper.announce` returned false: the ATK of this system has no signal for an announcement, "
+                "it is older than 2.46"
+            )
+        assert results == [True, True], "the results of the two calls of `AtkWrapper.announce`"
+
+        def both_announcements():
+            found = _announcements(journal, button, events_before)
+            return found if len(found) >= 2 else None
+
+        announcements = wait_for(
+            both_announcements,
+            "two %s events from the button '%s'" % (ANNOUNCEMENT, ANNOUNCE_BUTTON_NAME),
+            journal=journal,
+        )
+        assert [event.event.any_data for event in announcements] == [ASSERTIVE_ANNOUNCEMENT, POLITE_ANNOUNCEMENT]
+        if hasattr(Atspi, "get_version"):
+            assert [event.detail1 for event in announcements] == [LIVE_ASSERTIVE, LIVE_POLITE]
+    finally:
+        # The focus goes back to where it was when the window opened, as after the tests of the dialog.
+        give_focus(first_button, BUTTON_NAME, journal)
 
 
 def test_window_reports_each_loss_and_return_of_the_activation(app, journal, text_field):

@@ -23,6 +23,7 @@ import java.awt.Frame;
 import java.awt.Toolkit;
 import java.awt.event.KeyEvent;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import javax.accessibility.AccessibleContext;
@@ -46,7 +47,7 @@ import javax.swing.SwingUtilities;
  * The Swing application of the AT-SPI integration tests in {@code tests/atspi/}. The tests start it with the
  * wrapper as its assistive technology and look at it through the AT-SPI bus. It knows nothing about the wrapper:
  * the JDK loads the wrapper from {@code javax.accessibility.assistive_technologies}, as in production. Only
- * {@link #lateWrapper()} creates the wrapper itself.
+ * {@link #lateWrapper()} creates the wrapper itself, and only {@link #announce} calls a method of it.
  * <p>
  * The tests find the window by {@link #FRAME_TITLE} and the components by their names, so a change of a name here
  * needs the same change in {@code conftest.py}, {@code test_atspi.py} or {@code test_orca.py}.
@@ -77,6 +78,16 @@ public final class AtspiTestApp {
     static final String DIALOG_CHECK_BOX = "Optimize behavior for screen readers";
     static final String DIALOG_ENABLE_BUTTON = "Enable";
     static final String DIALOG_CANCEL_BUTTON = "Cancel";
+
+    /**
+     * The button of the test window that sends two announcements for the assistive technology, see
+     * {@link #announce}: first the assertive one, which has an emoji outside the BMP, then the polite one.
+     */
+    static final String ANNOUNCE_BUTTON = "Announce";
+    static final String ASSERTIVE_ANNOUNCEMENT = "Branch restored \uD83D\uDE00";
+    static final String POLITE_ANNOUNCEMENT = "Indexing finished";
+    /** Printed after the two announcements, with the results of the two calls behind it. */
+    static final String ANNOUNCE_RESULT_MESSAGE = "AtspiTestApp: announce returned ";
 
     /** The argument that makes the application run {@link #lateWrapper()} and not show the test window. */
     static final String LATE_WRAPPER = "late-wrapper";
@@ -141,16 +152,42 @@ public final class AtspiTestApp {
             frame.setJMenuBar(menuBar);
             frame.setContentPane(panel);
 
-            // Opens the confirmation dialog, for the dialog tests of test_atspi.py and test_orca.py. It is the
-            // last component of the window: the tests give it the focus, they do not reach it with the Tab key.
+            // Opens the confirmation dialog, for the dialog tests of test_atspi.py and test_orca.py. It comes
+            // behind the components that the tests reach with the Tab key: the tests give it the focus themselves.
             JButton showDialogButton = new JButton(SHOW_DIALOG_BUTTON);
             showDialogButton.addActionListener(event -> confirmationDialog(frame).setVisible(true));
             panel.add(showDialogButton);
+
+            // Sends two announcements, for the announcement test of test_atspi.py. The test gives it the focus
+            // itself, as it does for the button above.
+            JButton announceButton = new JButton(ANNOUNCE_BUTTON);
+            announceButton.addActionListener(event -> announce(announceButton.getAccessibleContext()));
+            panel.add(announceButton);
 
             frame.pack();
             frame.setLocationRelativeTo(null);
             frame.setVisible(true);
         });
+    }
+
+    /**
+     * Sends {@link #ASSERTIVE_ANNOUNCEMENT} and then {@link #POLITE_ANNOUNCEMENT} for {@code source} with
+     * {@code AtkWrapper.announce}, and prints {@link #ANNOUNCE_RESULT_MESSAGE} with the results of the two calls.
+     * <p>
+     * This is an application that tells the user of a screen reader the result of an action. It finds the
+     * method by the name of the class, because it is compiled without the jar of the wrapper.
+     */
+    private static void announce(AccessibleContext source) {
+        try {
+            Method announce = Class.forName(WRAPPER_CLASS)
+                    .getMethod("announce", AccessibleContext.class, String.class, boolean.class);
+            Object assertive = announce.invoke(null, source, ASSERTIVE_ANNOUNCEMENT, true);
+            Object polite = announce.invoke(null, source, POLITE_ANNOUNCEMENT, false);
+            System.out.println(ANNOUNCE_RESULT_MESSAGE + assertive + " " + polite);
+        } catch (ReflectiveOperationException e) {
+            // The test waits for the line above, and its message points to this output.
+            e.printStackTrace();
+        }
     }
 
     /**
