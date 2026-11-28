@@ -1502,6 +1502,117 @@ JNIEXPORT void JNICALL Java_org_GNOME_Accessibility_AtkWrapper_boundsChanged(
     jni_main_idle_add(bounds_changed_handler, para);
 }
 
+/*
+ * The values of AtkLive. ATK has this enumeration since 2.50, and the wrapper
+ * also builds against an older ATK.
+ */
+#define JAW_LIVE_POLITE 1
+#define JAW_LIVE_ASSERTIVE 2
+
+typedef struct _AnnouncementPara {
+    JawImpl *jaw_impl;
+    gchar *message;
+    gint politeness;
+} AnnouncementPara;
+
+static void free_announcement_para(AnnouncementPara *para) {
+    g_object_unref(G_OBJECT(para->jaw_impl));
+    g_free(para->message);
+    g_free(para);
+}
+
+/**
+ * Returns the ID of the ATK signal that carries a message for the assistive
+ * technology, or 0 if ATK has no such signal.
+ *
+ * ATK has the signal "notification" since 2.50 and the signal "announcement"
+ * since 2.46. The wrapper finds the signal at run time, because the ATK of the
+ * build can be older than the ATK of the system.
+ *
+ * @has_politeness: Set to TRUE if the signal has a politeness argument.
+ */
+static guint jaw_announcement_signal_id(GType type, gboolean *has_politeness) {
+    guint signal_id = g_signal_lookup("notification", type);
+    *has_politeness = signal_id != 0;
+    if (signal_id == 0) {
+        signal_id = g_signal_lookup("announcement", type);
+    }
+    return signal_id;
+}
+
+/**
+ * Emits the ATK signal that AT-SPI sends as the object:announcement event.
+ *
+ * Invoked from GLib main loop.
+ */
+static gboolean announcement_handler(gpointer p) {
+    JAW_DEBUG("%p", p);
+    AnnouncementPara *para = (AnnouncementPara *)p;
+    if (para == NULL) {
+        g_debug("%s: para is NULL", G_STRFUNC);
+        return G_SOURCE_REMOVE;
+    }
+
+    AtkObject *atk_obj = ATK_OBJECT(para->jaw_impl);
+    gboolean has_politeness = FALSE;
+    guint signal_id =
+        jaw_announcement_signal_id(G_OBJECT_TYPE(atk_obj), &has_politeness);
+
+    if (signal_id == 0) {
+        g_debug("%s: ATK has no announcement signal", G_STRFUNC);
+    } else if (has_politeness) {
+        g_signal_emit(atk_obj, signal_id, 0, para->message, para->politeness);
+    } else {
+        g_signal_emit(atk_obj, signal_id, 0, para->message);
+    }
+
+    free_announcement_para(para);
+
+    return G_SOURCE_REMOVE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_GNOME_Accessibility_AtkWrapper_emitAnnouncement(JNIEnv *jniEnv,
+                                                         jclass jClass,
+                                                         jobject jAccContext,
+                                                         jstring jMessage,
+                                                         jboolean assertive) {
+    JAW_DEBUG("%p, %p, %p, %p, %d", jniEnv, jClass, jAccContext, jMessage,
+              assertive);
+    if (!jAccContext || !jMessage) {
+        g_debug("%s: Null argument passed to the function", G_STRFUNC);
+        return JNI_FALSE;
+    }
+
+    JawImpl *jaw_impl = jaw_impl_find_instance(jniEnv, jAccContext);
+    if (jaw_impl == NULL) {
+        g_debug("%s: jaw_impl_find_instance failed", G_STRFUNC);
+        return JNI_FALSE;
+    }
+
+    gboolean has_politeness = FALSE;
+    if (jaw_announcement_signal_id(G_OBJECT_TYPE(jaw_impl), &has_politeness) ==
+        0) {
+        g_debug("%s: ATK has no announcement signal", G_STRFUNC);
+        return JNI_FALSE;
+    }
+
+    gchar *message = jaw_util_jstring_to_utf8_gchar(jniEnv, jMessage);
+    if (message == NULL) {
+        g_debug("%s: Failed to convert the message to UTF-8", G_STRFUNC);
+        return JNI_FALSE;
+    }
+
+    AnnouncementPara *para = g_new(AnnouncementPara, 1);
+    para->jaw_impl = g_object_ref(jaw_impl);
+    para->message = message; // `free_announcement_para` frees it
+    para->politeness = assertive ? JAW_LIVE_ASSERTIVE : JAW_LIVE_POLITE;
+
+    jni_main_idle_add(announcement_handler, para);
+
+    return JNI_TRUE;
+}
+
 static gboolean key_dispatch_handler(gpointer p) {
     JAW_DEBUG("%p", p);
     CallbackParaEvent *para = (CallbackParaEvent *)p;

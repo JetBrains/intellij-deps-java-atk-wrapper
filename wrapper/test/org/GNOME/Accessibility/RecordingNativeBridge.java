@@ -62,6 +62,9 @@ final class RecordingNativeBridge implements NativeBridge {
     private final List<Long> createdHandles = new ArrayList<>();
     private final List<Long> releasedHandles = new ArrayList<>();
 
+    /** The result of {@link #emitAnnouncement}, as the native layer returns it. */
+    volatile boolean announcementResult = true;
+
     synchronized List<Call> calls() {
         return new ArrayList<>(calls);
     }
@@ -190,5 +193,11 @@ final class RecordingNativeBridge implements NativeBridge {
     @Override
     public synchronized void dispatchKeyEvent(AtkKeyEvent e) {
         calls.add(Call.of("dispatchKeyEvent", null, e));
+    }
+
+    @Override
+    public synchronized boolean emitAnnouncement(AccessibleContext ac, String message, boolean assertive) {
+        calls.add(Call.of("emitAnnouncement", ac, message, assertive));
+        return announcementResult;
     }
 }

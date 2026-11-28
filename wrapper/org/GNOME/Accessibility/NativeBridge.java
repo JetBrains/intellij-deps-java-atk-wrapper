@@ -65,4 +65,11 @@ interface NativeBridge {
     void boundsChanged(AccessibleContext ac);
 
     void dispatchKeyEvent(AtkKeyEvent e);
+
+    /**
+     * Emits the ATK signal that AT-SPI sends as the {@code object:announcement} event.
+     *
+     * @return false if ATK has no signal for an announcement or the context has no ATK object
+     */
+    boolean emitAnnouncement(AccessibleContext ac, String message, boolean assertive);
 }
