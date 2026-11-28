@@ -74,6 +74,12 @@ DIALOG_CANCEL_NAME = "Cancel"
 # AtspiTestApp.LATE_WRAPPER.
 LATE_WRAPPER = "late-wrapper"
 
+# AtspiTestApp with this argument shows only a dialog with one button, see DIALOG_ONLY, FIRST_DIALOG_TITLE and
+# FIRST_DIALOG_BUTTON there.
+DIALOG_ONLY = "dialog-only"
+FIRST_DIALOG_NAME = "First dialog"
+FIRST_DIALOG_BUTTON_NAME = "Continue"
+
 # The assistive technology class that the JDK loads, as in accessibility.properties.
 WRAPPER_CLASS = "org.GNOME.Accessibility.AtkWrapper"
 
@@ -239,8 +245,9 @@ def window_is_active(frame):
     """Returns whether `frame` has the state `active`: it is the focused window, where the keys of a test go.
 
     A Swing window has the state while it is focused and one of its components has the focus
-    (`Frame.AccessibleAWTFrame.getAccessibleStateSet`), and AWT fires no event when the state changes. So the
-    state is asked from the application each time, not taken from the cache of libatspi.
+    (`Frame.AccessibleAWTFrame.getAccessibleStateSet`). AWT fires no event when the state changes, and the
+    wrapper sends one only at the first focus event of an activation and at the deactivation. So the state is
+    asked from the application each time, not taken from the cache of libatspi.
     """
     frame.clear_cache()
     return frame.get_state_set().contains(Atspi.StateType.ACTIVE)

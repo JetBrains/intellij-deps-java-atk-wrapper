@@ -21,14 +21,16 @@ They assert on parts of a phrase, not on whole phrases: the wording differs betw
 """
 
 import os
+import shutil
+import subprocess
 
 import pytest
 
 from conftest import (
-    DIALOG_CANCEL_NAME, DIALOG_CHECK_BOX_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, FRAME_NAME,
-    KEY_DOWN, KEY_ESCAPE, KEY_F10, KEY_LEFT, KEY_RIGHT, KEY_SPACE, KEY_TAB, close_dialog, find_descendant,
-    focus_show_dialog_button, has_focus, late_wrapper_application, press, press_for_focus, wait_for,
-    window_is_active,
+    DIALOG_CANCEL_NAME, DIALOG_CHECK_BOX_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, DIALOG_ONLY,
+    FIRST_DIALOG_BUTTON_NAME, FIRST_DIALOG_NAME, FRAME_NAME, KEY_DOWN, KEY_ESCAPE, KEY_F10, KEY_LEFT, KEY_RIGHT,
+    KEY_SPACE, KEY_TAB, STARTUP_TIMEOUT_S, close_dialog, find_descendant, focus_show_dialog_button, has_focus,
+    late_wrapper_application, press, press_for_focus, start_application, wait_for, window_is_active,
 )
 from orca_speech import start_orca
 
@@ -89,6 +91,103 @@ def _focused_since(journal, start, name):
         if event.type.startswith(FOCUSED) and event.name == name and event.detail1 == 1:
             return event
     return None
+
+
+def _start_window_without_accessibility():
+    """Starts `xev` and waits until its window has the X focus. `xev` is a plain X client: it is not on the
+    AT-SPI bus, so a screen reader has no focus in it."""
+    executable = shutil.which("xev")
+    if executable is None:
+        pytest.fail("xev not found: this test needs the package `x11-utils`")
+    process = subprocess.Popen([executable], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def a_window_is_active():
+        if process.poll() is not None:
+            pytest.fail("xev exited with code %d" % process.returncode)
+        active = subprocess.run(
+            ["xprop", "-root", "_NET_ACTIVE_WINDOW"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        ).stdout.decode("ascii", errors="replace")
+        # "_NET_ACTIVE_WINDOW(WINDOW): window id # 0x600001", and 0x0 while no window is active.
+        return "window id # 0x" in active and not active.rstrip().endswith("# 0x0")
+
+    try:
+        wait_for(a_window_is_active, "the window of xev to become the active window of the X session")
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    return process
+
+
+# The test below must stay the first one of this file, before a test starts the fixture `app`: pytest runs the
+# tests of a file in their order.
+
+
+def test_orca_announces_the_first_dialog_of_an_application(journal):
+    """Checks: when an application starts with a dialog while Orca has no focus in another window, Orca says
+    the title of the dialog and the button with the focus.
+
+    Why (Swing, Orca, wrapper): Swing gives the focus to a component of the dialog, so the first focus event
+    comes from inside it. For a focus event, Orca 50 names the windows above the component only relative to its
+    previous focus; without one, it takes the window of the new focus in its place (`locus_of_focus_changed` in
+    `scripts/default.py`) and names only the component. Orca presents a window itself for
+    `object:state-changed:active`, which the wrapper sends for the active window before that focus event, see
+    `test_active_window_is_reported_before_the_focus` in test_atspi.py. An IDE that restarts into the wizard of
+    its first start is this case (IJPL-261986).
+
+    Why (test setup): the test has an Orca and an application of its own. The window of the fixture `app` would
+    give Orca a previous focus, so a window of `xev`, which is not on the AT-SPI bus, has the X focus when Orca
+    starts: Orca 50 ended with the X error `BadWindow` when no window had it. Orca also stops before the
+    application, because it ended with the same error when the application with its focus ended first.
+    """
+    orca_log_dir = os.path.join(os.environ["ATSPI_LOG_DIR"], "first-dialog-orca")
+    os.makedirs(orca_log_dir)
+    focus_holder = _start_window_without_accessibility()
+    orca = None
+    process = None
+    try:
+        orca = start_orca(orca_log_dir)
+        events_before = len(journal.events)
+        speech_before = orca.mark()
+        process, output_path = start_application([DIALOG_ONLY], stdin=subprocess.PIPE, subdirectory=DIALOG_ONLY)
+
+        def button_focused_or_exit():
+            if process.poll() is not None:
+                pytest.fail("the application exited with code %d, see %s" % (process.returncode, output_path))
+            return _focused_since(journal, events_before, FIRST_DIALOG_BUTTON_NAME)
+
+        wait_for(
+            button_focused_or_exit,
+            "%s from the button '%s' of the dialog; if the wrapper did not start, %s says why"
+            % (FOCUSED, FIRST_DIALOG_BUTTON_NAME, output_path),
+            timeout=STARTUP_TIMEOUT_S,
+            journal=journal,
+        )
+        orca.wait_for_phrase(
+            FIRST_DIALOG_NAME,
+            mark=speech_before,
+            what="Orca to say '%s' after the dialog opened" % FIRST_DIALOG_NAME,
+            journal=journal,
+        )
+        # The title of the dialog does not replace the component with the focus.
+        orca.wait_for_phrase(
+            FIRST_DIALOG_BUTTON_NAME,
+            mark=speech_before,
+            what="Orca to say '%s', the button with the focus" % FIRST_DIALOG_BUTTON_NAME,
+            journal=journal,
+        )
+    finally:
+        if orca is not None:
+            orca.stop()
+        if process is not None:
+            process.stdin.close()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        focus_holder.kill()
+        focus_holder.wait()
 
 
 def test_orca_announces_menu_navigation(app, journal, orca):

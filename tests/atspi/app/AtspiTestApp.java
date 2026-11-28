@@ -89,6 +89,11 @@ public final class AtspiTestApp {
     /** Printed before the exit when the garbage collector released the dialog. */
     static final String DIALOG_RELEASED_MESSAGE = "AtspiTestApp: the garbage collector released the dialog";
 
+    /** The argument that makes the application run {@link #dialogOnly()} and not show the test window. */
+    static final String DIALOG_ONLY = "dialog-only";
+    static final String FIRST_DIALOG_TITLE = "First dialog";
+    static final String FIRST_DIALOG_BUTTON = "Continue";
+
     private AtspiTestApp() {
     }
 
@@ -99,6 +104,10 @@ public final class AtspiTestApp {
         }
         if (args.length > 0 && args[0].equals(LATE_WRAPPER)) {
             lateWrapper();
+            return;
+        }
+        if (args.length > 0 && args[0].equals(DIALOG_ONLY)) {
+            dialogOnly();
             return;
         }
         SwingUtilities.invokeLater(() -> {
@@ -257,6 +266,27 @@ public final class AtspiTestApp {
             // The wrapper releases the native object of a collected context on its disposer and GLib threads.
             Thread.sleep(500);
             System.out.println(DIALOG_RELEASED_MESSAGE);
+        }
+        System.exit(0);
+    }
+
+    /**
+     * Shows a dialog without an owner as the only window, with the focus on its button, and exits when the test
+     * closes the standard input.
+     * <p>
+     * This is an application that starts with a dialog, as an IDE does with the wizard of its first start.
+     */
+    private static void dialogOnly() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            JDialog dialog = new JDialog((JFrame) null, FIRST_DIALOG_TITLE);
+            dialog.add(new JButton(FIRST_DIALOG_BUTTON));
+            dialog.pack();
+            dialog.setLocationRelativeTo(null);
+            dialog.setVisible(true);
+        });
+
+        while (System.in.read() != -1) {
+            // Skip what the test wrote.
         }
         System.exit(0);
     }
