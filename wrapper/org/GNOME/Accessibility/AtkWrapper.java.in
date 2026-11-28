@@ -60,6 +60,9 @@ public class AtkWrapper {
     // dispatchFocusEvent clears the reference when the focus moves to a different component.
     private static AccessibleContext lastActiveDescendant = null;
 
+    // The active window whose state ACTIVE was reported to ATK last. Used only on the EDT.
+    private static WeakReference<Accessible> reportedActiveWindowRef = null;
+
     /**
      * JTree makes a new AccessibleContext for a node each time it sends an event.
      * Returns true if the two contexts are the same visible node.
@@ -158,7 +161,7 @@ public class AtkWrapper {
         }
     };
 
-    private static AccessibleContext dereference(WeakReference<AccessibleContext> reference) {
+    private static <T> T dereference(WeakReference<T> reference) {
         return reference == null ? null : reference.get();
     }
 
@@ -771,6 +774,9 @@ public class AtkWrapper {
                         win.addWindowStateListener(windowAdapter);
                         win.addWindowFocusListener(windowAdapter);
                         break;
+                    case WindowEvent.WINDOW_DEACTIVATED:
+                        reportInactiveWindow(windowEvent.getWindow());
+                        break;
                     case WindowEvent.WINDOW_LOST_FOCUS:
                         AtkWrapper.dispatchFocusEvent(null);
                         break;
@@ -796,6 +802,7 @@ public class AtkWrapper {
             } else if (e instanceof FocusEvent) {
                 switch (e.getID()) {
                     case FocusEvent.FOCUS_GAINED:
+                        reportActiveWindow(KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow());
                         AtkWrapper.dispatchFocusEvent(e.getSource());
                         break;
                     default:
@@ -965,8 +972,8 @@ public class AtkWrapper {
     }
 
     /**
-     * Forgets every focused context remembered by {@link #dispatchFocusEvent} and the last reported active
-     * descendant. Unit tests call it between tests.
+     * Forgets every focused context remembered by {@link #dispatchFocusEvent}, the last reported active
+     * descendant and the last reported active window. Unit tests call it between tests.
      */
     static void forgetFocusHistory() {
         TextSnapshot.forget();
@@ -974,6 +981,42 @@ public class AtkWrapper {
         savedSourceContextRef = null;
         oldPaneContextRef = null;
         lastActiveDescendant = null;
+        reportedActiveWindowRef = null;
+    }
+
+    /**
+     * Reports the state ACTIVE of the active window, once for each activation of the window.
+     *
+     * <p>The caller reports the window before the focus of its component. The window then has a focus owner, so
+     * its state set contains ACTIVE, and a screen reader presents the window before the component.
+     *
+     * <p>This state change replaces the event {@code window:activate}. The X11 device of libatspi fails on that
+     * event when the X server already destroyed the previous window, and the screen reader exits.
+     *
+     * @param activeWindow the active window, or null when no window of the application is active
+     */
+    static void reportActiveWindow(Accessible activeWindow) {
+        if (activeWindow == null || activeWindow == dereference(reportedActiveWindowRef)) {
+            return;
+        }
+        reportedActiveWindowRef = new WeakReference<>(activeWindow);
+        reportActiveState(activeWindow, true);
+    }
+
+    /** Reports that a window lost the state ACTIVE. */
+    static void reportInactiveWindow(Accessible window) {
+        if (window == dereference(reportedActiveWindowRef)) {
+            reportedActiveWindowRef = null;
+        }
+        reportActiveState(window, false);
+    }
+
+    private static void reportActiveState(Accessible window, boolean active) {
+        AccessibleContext accessibleContext = window.getAccessibleContext();
+        if (accessibleContext != null) {
+            AtkWrapperDisposer.getInstance().addRecord(accessibleContext);
+            nativeBridge.objectStateChange(accessibleContext, AccessibleState.ACTIVE, active);
+        }
     }
 
     static void dispatchFocusEvent(Object eventSource) {
