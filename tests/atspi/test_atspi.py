@@ -35,9 +35,10 @@ from gi.repository import Atspi, GLib  # noqa: E402
 import pytest  # noqa: E402
 
 from conftest import (  # noqa: E402
-    FRAME_NAME, KEY_BACKSPACE, KEY_END, KEY_ESCAPE, KEY_F10, KEY_HOME, KEY_LEFT, KEY_X,
-    SANITIZER_MESSAGES, STARTUP_TIMEOUT_S, find_descendant, has_focus, press, start_application, wait_for,
-    window_is_active,
+    DIALOG_CANCEL_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, FRAME_NAME, KEY_BACKSPACE, KEY_END,
+    KEY_ESCAPE, KEY_F10, KEY_HOME, KEY_LEFT, KEY_SPACE, KEY_TAB, KEY_X, SANITIZER_MESSAGES, STARTUP_TIMEOUT_S,
+    close_dialog, find_descendant, find_window, focus_show_dialog_button, has_focus, press, press_for_focus,
+    start_application, wait_for, window_is_active,
 )
 
 # The button of AtspiTestApp. It is the first component of the window, so it has the focus when the window opens.
@@ -236,6 +237,95 @@ def test_erasing_emoji_removes_one_character(text_field, journal):
     assert Atspi.Text.get_character_count(text_field) == 2
     assert (deleted.detail1, deleted.detail2) == (1, 1), TEXT_DELETED
     assert Atspi.Text.get_caret_offset(text_field) == 1
+
+
+def _ancestors(accessible):
+    """Returns the ancestors of an accessible, from its parent up to the desktop."""
+    ancestors = []
+    parent = accessible.get_parent()
+    while parent is not None:
+        ancestors.append(parent)
+        parent = parent.get_parent()
+    return ancestors
+
+
+def _assert_dialog_is_presentable(application, dialog, focused_button):
+    """Fails unless a client that walks up from the focused button of the dialog passes the dialog and reaches
+    the application, and the message of the dialog is a showing label below it."""
+    assert dialog.get_role() == Atspi.Role.DIALOG
+    assert dialog.get_parent() == application, "the dialog is not a child of its application"
+    ancestors = _ancestors(focused_button)
+    assert dialog in ancestors, "the dialog is not an ancestor of its focused button"
+    assert application in ancestors, "the application is not an ancestor of the focused button"
+
+    message = find_descendant(dialog, DIALOG_MESSAGE)
+    assert message is not None, "the message '%s' is not below the dialog" % DIALOG_MESSAGE
+    assert message.get_role() == Atspi.Role.LABEL
+    assert message.get_state_set().contains(Atspi.StateType.SHOWING)
+
+
+def test_dialog_and_its_focused_button_are_on_the_bus(app, journal):
+    """Checks: when a dialog opens from a window, its default button reports the focus, the dialog is a child
+    of the application with the role `dialog` and an ancestor of that button, and the message of the dialog is
+    a showing label below it.
+
+    Why (Orca, wrapper): when the focus moves into a dialog, Orca 50 walks from the focused object up to the
+    application, says the dialog that it passes and adds the showing labels below it as the text of the dialog
+    (`SpeechGenerator._generate_ancestors`, `Utilities.unrelated_labels`). So what Orca says about a new dialog
+    (IJPL-262205) depends on this part of the tree. The dialog reaches the application only through the AWT
+    event WINDOW_OPENED and the button through a real focus event, which no headless test produces. The unit
+    tests check that the label is not focusable; what Orca says is in test_orca.py.
+    """
+    focus_show_dialog_button(app, journal)
+    try:
+        focused = press_for_focus(KEY_SPACE, "Space", DIALOG_ENABLE_NAME, journal)
+        application, dialog = wait_for(
+            lambda: find_window(DIALOG_NAME, app.process.pid),
+            "the dialog '%s' below the application" % DIALOG_NAME,
+            journal=journal,
+        )
+
+        assert application == app.application
+        _assert_dialog_is_presentable(application, dialog, focused.source)
+    finally:
+        close_dialog(app, journal)
+
+
+def test_label_with_the_focus_is_focusable(app, journal):
+    """Checks: a label in the Tab order has neither the state `focused` nor `focusable` before it gets the
+    focus; when the Tab key gives it the focus, it reports the focus and has both states.
+
+    Why (Swing, wrapper): the wrapper leaves out `focusable` for a label without the focus, so that Orca reads
+    the message of a dialog (IJPL-262205), and keeps it for a label with the focus: focused but not focusable
+    is not a consistent state for an assistive technology. An application can put a text into the Tab order
+    for the user of a screen reader. The unit test of this rule adds the state `focused` to a copy of the state
+    set, because a headless test has no focus; only here a label really gets it.
+    """
+    focus_show_dialog_button(app, journal)
+    try:
+        press_for_focus(KEY_SPACE, "Space", DIALOG_ENABLE_NAME, journal)
+        _, dialog = wait_for(
+            lambda: find_window(DIALOG_NAME, app.process.pid),
+            "the dialog '%s' below the application" % DIALOG_NAME,
+            journal=journal,
+        )
+        message = find_descendant(dialog, DIALOG_MESSAGE)
+        assert message is not None, "setup: the message '%s' is not below the dialog" % DIALOG_MESSAGE
+        message.clear_cache()
+        states_before = message.get_state_set()
+        assert not states_before.contains(Atspi.StateType.FOCUSED)
+        assert not states_before.contains(Atspi.StateType.FOCUSABLE)
+
+        press_for_focus(KEY_TAB, "Tab", DIALOG_CANCEL_NAME, journal)
+        focused = press_for_focus(KEY_TAB, "Tab", DIALOG_MESSAGE, journal)
+
+        assert focused.source == message, "the focus event came from another object with the name of the message"
+        message.clear_cache()
+        states = message.get_state_set()
+        assert states.contains(Atspi.StateType.FOCUSED)
+        assert states.contains(Atspi.StateType.FOCUSABLE)
+    finally:
+        close_dialog(app, journal)
 
 
 def test_exit_soon_after_a_dialog_is_clean(journal):

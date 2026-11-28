@@ -37,6 +37,9 @@ Writing a test:
   last.
 - A test that needs an application of its own, for example to see how it exits, starts it with
   `start_application` and a subdirectory for its log.
+- The confirmation dialog of AtspiTestApp opens from its window with `focus_show_dialog_button` and the key
+  Space. A test closes it with `close_dialog` in a `finally`, which also puts the focus back on the first button
+  of the window.
 """
 
 import os
@@ -52,6 +55,19 @@ import pytest  # noqa: E402
 
 # The title of the window of AtspiTestApp, see AtspiTestApp.FRAME_TITLE.
 FRAME_NAME = "ATK wrapper test"
+
+# The first button of the window of AtspiTestApp. It has the focus when the window opens.
+FIRST_BUTTON_NAME = "First"
+
+# The confirmation dialog of AtspiTestApp, see AtspiTestApp.DIALOG_TITLE and the constants below it: the button
+# of the window that opens it, its title, its message, its check box and its buttons. `Enable` has the focus when
+# the dialog opens; the Tab key then goes to `Cancel`, to the message and to the check box.
+SHOW_DIALOG_BUTTON_NAME = "Show dialog"
+DIALOG_NAME = "Accessibility Support"
+DIALOG_MESSAGE = "Assistive tools detected. Do you want support for them?"
+DIALOG_CHECK_BOX_NAME = "Optimize behavior for screen readers"
+DIALOG_ENABLE_NAME = "Enable"
+DIALOG_CANCEL_NAME = "Cancel"
 
 # The assistive technology class that the JDK loads, as in accessibility.properties.
 WRAPPER_CLASS = "org.GNOME.Accessibility.AtkWrapper"
@@ -85,6 +101,7 @@ EVENT_TYPES = (
 
 # X11 keysyms for `press`, see keysymdef.h.
 KEY_BACKSPACE = 0xFF08
+KEY_TAB = 0xFF09
 KEY_ESCAPE = 0xFF1B
 KEY_HOME = 0xFF50
 KEY_LEFT = 0xFF51
@@ -92,7 +109,10 @@ KEY_RIGHT = 0xFF53
 KEY_DOWN = 0xFF54
 KEY_END = 0xFF57
 KEY_F10 = 0xFFC7
+KEY_SPACE = 0x0020
 KEY_X = 0x0078
+
+_FOCUSED = "object:state-changed:focused"
 
 
 def _environment(name):
@@ -184,22 +204,30 @@ def wait_for(predicate, what, timeout=EVENT_TIMEOUT_S, journal=None):
         GLib.source_remove(tick)
 
 
-def find_frame():
-    """Returns (application, frame) of AtspiTestApp from the AT-SPI desktop, or None while it is not there."""
+def find_window(name, process_id=None):
+    """Returns (application, window) for the window with the name `name` on the AT-SPI desktop, or None while
+    it is not there. With `process_id`, only the application of that process is searched."""
     desktop = Atspi.get_desktop(0)
     try:
         for i in range(desktop.get_child_count()):
             application = desktop.get_child_at_index(i)
             if application is None:
                 continue
+            if process_id is not None and application.get_process_id() != process_id:
+                continue
             for j in range(application.get_child_count()):
-                frame = application.get_child_at_index(j)
-                if frame is not None and frame.get_name() == FRAME_NAME:
-                    return application, frame
+                window = application.get_child_at_index(j)
+                if window is not None and window.get_name() == name:
+                    return application, window
     except GLib.Error:
         # Another application on the bus went away during the walk; the next attempt sees the new state.
         return None
     return None
+
+
+def find_frame():
+    """Returns (application, frame) of AtspiTestApp from the AT-SPI desktop, or None while it is not there."""
+    return find_window(FRAME_NAME)
 
 
 def window_is_active(frame):
@@ -246,6 +274,66 @@ def press(keysym):
     """Presses and releases a key through the X server, as a user does, so the focused window gets it."""
     if not Atspi.generate_keyboard_event(keysym, None, Atspi.KeySynthType.SYM):
         pytest.fail("the AT-SPI registry did not generate the key 0x%x" % keysym)
+
+
+def press_for_focus(key, key_name, name, journal):
+    """Presses a key and waits until the component with the name `name` reports that it got the focus.
+    Returns that event."""
+    events_before = len(journal.events)
+    press(key)
+    return wait_for(
+        lambda: journal.find(_FOCUSED, name=name, detail1=1, start=events_before),
+        "%s from '%s' after the key %s" % (_FOCUSED, name, key_name),
+        journal=journal,
+    )
+
+
+def give_focus(accessible, name, journal):
+    """Gives the keyboard focus to a component, as a client does with `Component.grab_focus`, and waits until
+    the component reports it. Does nothing for a component that has the focus."""
+    if has_focus(accessible):
+        return
+    events_before = len(journal.events)
+    if not Atspi.Component.grab_focus(accessible):
+        pytest.fail("setup: '%s' refused the focus" % name)
+    wait_for(
+        lambda: journal.find(_FOCUSED, name=name, detail1=1, start=events_before),
+        "setup: %s from '%s' after it took the focus" % (_FOCUSED, name),
+        journal=journal,
+    )
+
+
+def focus_show_dialog_button(app, journal):
+    """Puts the focus on the button of the window that opens the confirmation dialog. The key Space then
+    opens the dialog, and its button `Enable` gets the focus."""
+    wait_for(
+        lambda: window_is_active(app.frame),
+        "setup: the state `active` of the window '%s'" % FRAME_NAME,
+        journal=journal,
+    )
+    button = wait_for(
+        lambda: find_descendant(app.frame, SHOW_DIALOG_BUTTON_NAME),
+        "setup: the button '%s' below the frame" % SHOW_DIALOG_BUTTON_NAME,
+        journal=journal,
+    )
+    give_focus(button, SHOW_DIALOG_BUTTON_NAME, journal)
+
+
+def close_dialog(app, journal):
+    """Closes the confirmation dialog with the key Escape and puts the focus on the first button of the
+    window, where it was when the window opened. Also works when the dialog did not open."""
+    press(KEY_ESCAPE)
+    wait_for(
+        lambda: window_is_active(app.frame),
+        "cleanup: the state `active` of the window '%s' after the dialog closed" % FRAME_NAME,
+        journal=journal,
+    )
+    first_button = wait_for(
+        lambda: find_descendant(app.frame, FIRST_BUTTON_NAME),
+        "cleanup: the button '%s' below the frame" % FIRST_BUTTON_NAME,
+        journal=journal,
+    )
+    give_focus(first_button, FIRST_BUTTON_NAME, journal)
 
 
 class RunningApp:
