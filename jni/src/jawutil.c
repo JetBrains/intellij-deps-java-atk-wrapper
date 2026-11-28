@@ -22,6 +22,7 @@
 #include "jawcache.h"
 #include "jawobject.h"
 #include "jawtoplevel.h"
+#include <atspi/atspi.h>
 #include <glib.h>
 #include <glib/gprintf.h>
 #include <jni.h>
@@ -144,6 +145,14 @@ typedef struct _JawKeyListenerInfo {
 // Maps unique keys to `JawKeyListenerInfo`
 static GHashTable *key_listener_list = NULL;
 
+/*
+ * TRUE after jaw_util_dispatch_key_event() found the accessibility bus gone.
+ * The AT-SPI bridge connects to the bus once, when it starts, so the key
+ * listeners get no key event from then on. Only the thread of the main loop
+ * calls that function.
+ */
+static gboolean accessibility_bus_gone = FALSE;
+
 GType jaw_util_get_type(void) {
     JAW_DEBUG("");
     static GType type = 0;
@@ -258,7 +267,30 @@ gboolean jaw_util_dispatch_key_event(AtkKeyEventStruct *event) {
     }
 
     gint consumed = 0;
-    if (key_listener_list != NULL) {
+    if (key_listener_list != NULL && g_hash_table_size(key_listener_list) > 0) {
+        /*
+         * The key listener of the AT-SPI bridge sends the event to the
+         * registry and waits for the answer. Before the call and after it,
+         * the bridge makes libatspi attach the connection of the
+         * accessibility bus to another context. libatspi does not check the
+         * connection for NULL, and libdbus aborts the process on a NULL
+         * connection, see jaw_cleanup_common() in AtkWrapper.c. Without the
+         * bus the bridge cannot send the event, so the listeners do not get
+         * it. The wrapper asks libatspi for the bus only until it is gone:
+         * such a call makes libatspi try to connect again, and a new bus
+         * does not bring the bridge back. A bus that goes away while the
+         * bridge waits for the answer is not covered: the bridge attaches
+         * the connection again itself.
+         */
+        if (!accessibility_bus_gone && atspi_get_a11y_bus() == NULL) {
+            accessibility_bus_gone = TRUE;
+            g_debug("%s: The accessibility bus is gone, the key listeners "
+                    "get no key event from now on",
+                    G_STRFUNC);
+        }
+        if (accessibility_bus_gone) {
+            return FALSE;
+        }
         GHashTable *new_hash = g_hash_table_new(NULL, NULL);
         if (new_hash != NULL) {
             g_hash_table_foreach(key_listener_list, insert_hf, new_hash);
