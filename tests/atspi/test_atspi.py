@@ -37,8 +37,8 @@ import pytest  # noqa: E402
 from conftest import (  # noqa: E402
     DIALOG_CANCEL_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, FRAME_NAME, KEY_BACKSPACE, KEY_END,
     KEY_ESCAPE, KEY_F10, KEY_HOME, KEY_LEFT, KEY_SPACE, KEY_TAB, KEY_X, SANITIZER_MESSAGES, STARTUP_TIMEOUT_S,
-    close_dialog, find_descendant, find_window, focus_show_dialog_button, has_focus, press, press_for_focus,
-    start_application, wait_for, window_is_active,
+    close_dialog, find_descendant, find_window, focus_show_dialog_button, has_focus, late_wrapper_application,
+    press, press_for_focus, start_application, wait_for, window_is_active,
 )
 
 # The button of AtspiTestApp. It is the first component of the window, so it has the focus when the window opens.
@@ -396,6 +396,26 @@ def test_exit_soon_after_a_dialog_is_clean(journal):
         "the application ended with the code %d at its exit; %s and the hs_err file next to it have the fatal "
         "error" % (process.returncode, output_path)
     )
+
+
+def test_wrapper_created_by_the_application_puts_its_dialog_on_the_bus(journal):
+    """Checks: an application that creates the wrapper itself, after AWT started, is on the AT-SPI desktop
+    with the toolkit name of the wrapper. Its first window, a dialog, is a child of the application with the
+    role `dialog` and an ancestor of its default button, which reports the focus, and the message of the dialog
+    is a showing label below it.
+
+    Why (wrapper): at its first start with a screen reader, an IDE on the IntelliJ Platform has no wrapper in
+    its VM options. It sets `javax.accessibility.assistive_technologies` and creates the wrapper by its class
+    name when AWT already runs, and then asks the user in a dialog, which Orca must read (IJPL-262205). Every
+    other test starts the JVM with the property, so that AWT loads the wrapper before its first event; nothing
+    else shows that the wrapper also starts late.
+
+    The application takes the focus from the one of the fixture `app`, so this test must stay behind the tests
+    that send keys.
+    """
+    with late_wrapper_application(journal) as (_process, application, dialog, focused):
+        assert application.get_toolkit_name() == "J2SE-access-bridge"
+        _assert_dialog_is_presentable(application, dialog, focused.source)
 
 
 # The test below looks at what the application did during the tests above, so it must stay the last one of this

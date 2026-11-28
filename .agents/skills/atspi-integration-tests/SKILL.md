@@ -41,12 +41,15 @@ before writing a test.
   setup of a test.
 - `FRAME_NAME`, `find_frame()`, `find_window(name, process_id)`, `find_descendant(root, name)`,
   `application_environment()`.
-- `start_application(arguments, stdin, subdirectory)`: an application of its own for a test that cannot share
-  `app`, for example a test of how the application exits. Its log goes into the subdirectory of the log directory.
+- `start_application(arguments, stdin, subdirectory, assistive_technology)`: an application of its own for a test
+  that cannot share `app`, for example a test of how the application exits. Its log goes into the subdirectory of
+  the log directory. Without `assistive_technology` the JVM starts without the wrapper.
 - The confirmation dialog of `AtspiTestApp`, with a title, a message in a label, a check box and two buttons:
   `focus_show_dialog_button(app, journal)`, then the key Space opens it from the window; `close_dialog(app,
   journal)` in a `finally` closes it and puts the focus back on the first button. The `DIALOG_…` constants are
   its names.
+- `late_wrapper_application(journal)`: a context manager for an application that creates the wrapper itself after
+  AWT started and shows only that dialog, as an IDE does at its first start with a screen reader.
 
 Tests are in `test_atspi.py`. Its last test reads the output of the application for sanitizer messages and
 checks that the application still runs: keep it last.
