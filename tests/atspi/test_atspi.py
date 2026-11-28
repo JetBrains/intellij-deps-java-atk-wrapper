@@ -35,10 +35,10 @@ from gi.repository import Atspi, GLib  # noqa: E402
 import pytest  # noqa: E402
 
 from conftest import (  # noqa: E402
-    DIALOG_CANCEL_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, FRAME_NAME, KEY_BACKSPACE, KEY_END,
-    KEY_ESCAPE, KEY_F10, KEY_HOME, KEY_LEFT, KEY_SPACE, KEY_TAB, KEY_X, SANITIZER_MESSAGES, STARTUP_TIMEOUT_S,
-    close_dialog, find_descendant, find_window, focus_show_dialog_button, has_focus, late_wrapper_application,
-    press, press_for_focus, start_application, wait_for, window_is_active,
+    DIALOG_CANCEL_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, DIALOG_ONLY, FRAME_NAME, KEY_BACKSPACE,
+    KEY_END, KEY_ESCAPE, KEY_F10, KEY_HOME, KEY_LEFT, KEY_SPACE, KEY_TAB, KEY_X, SANITIZER_MESSAGES,
+    STARTUP_TIMEOUT_S, close_dialog, find_descendant, find_window, focus_show_dialog_button, has_focus,
+    late_wrapper_application, press, press_for_focus, start_application, wait_for, window_is_active,
 )
 
 # The button of AtspiTestApp. It is the first component of the window, so it has the focus when the window opens.
@@ -51,6 +51,7 @@ TEXT_FIELD_NAME = "Unicode text"
 EMOJI = "\U0001F600"
 TEXT = "A" + EMOJI + "B"
 
+ACTIVE = "object:state-changed:active"
 FOCUSED = "object:state-changed:focused"
 CARET_MOVED = "object:text-caret-moved"
 TEXT_INSERTED = "object:text-changed:insert"
@@ -75,6 +76,61 @@ def test_application_is_on_the_bus(app):
     assert app.application.get_toolkit_name() == "J2SE-access-bridge"
     assert app.frame.get_role() == Atspi.Role.FRAME
     assert app.frame.get_name() == FRAME_NAME
+
+
+def test_active_window_is_reported_before_the_focus(app, journal):
+    """Checks: when a new window becomes active, the bus delivers `object:state-changed:active` with the value 1
+    and the frame as its source, before the first focus event of a component of the window.
+
+    Why (Swing, wrapper, Orca): AWT fires no accessible event when a window becomes active, and a Swing window
+    has the state `active` only while one of its components has the focus
+    (`Window.AccessibleAWTWindow.getAccessibleStateSet`). The wrapper therefore sends the state change at the
+    first focus event in the active window, before the focus notification. Orca 50 presents a window for this
+    event when the window has the state and is not yet its active window (`_on_active_changed` in
+    `scripts/default.py`); a focus event that comes first makes it the active window, see
+    `test_orca_announces_the_first_dialog_of_an_application` in test_orca.py. Only a real window manager
+    activates a window.
+    """
+    activation = wait_for(
+        lambda: journal.find(ACTIVE, role=Atspi.Role.FRAME, name=FRAME_NAME, detail1=1),
+        "%s with the value 1 from the frame" % ACTIVE,
+        journal=journal,
+    )
+    focus = wait_for(
+        lambda: journal.find(FOCUSED, name=BUTTON_NAME, detail1=1),
+        "%s from the button '%s'" % (FOCUSED, BUTTON_NAME),
+        journal=journal,
+    )
+    assert journal.events.index(activation) < journal.events.index(focus), (
+        "%s came after the focus event of the button '%s':\n%s" % (ACTIVE, BUTTON_NAME, journal.dump())
+    )
+
+
+def test_window_activation_event_is_not_sent(app, journal):
+    """Checks: the application sends no `window:activate` for its window that became active and has the focus.
+
+    Why (ATK, Orca): the X11 device of libatspi (`atspi/atspi-device-x11.c`, at-spi2-core 2.60.4) moves its key
+    grabs at each `window:activate` and `window:deactivate`, and it has no X error handler for the window that
+    it leaves. AWT destroys the X window of a closed dialog before it dispatches the deactivation, and Orca
+    50.3 then ended with the X error `BadWindow` (IJPL-261986). The state change of
+    `test_active_window_is_reported_before_the_focus` takes the place of the event.
+
+    May change when: libatspi handles that X error. The windows of the wrapper can then implement `AtkWindow`
+    and send the `window:` events, and this test goes away.
+    """
+    # The activation is complete: the window has the state `active`, and its button sent the focus event.
+    wait_for(
+        lambda: window_is_active(app.frame),
+        "the state `active` of the window '%s'" % FRAME_NAME,
+        journal=journal,
+    )
+    wait_for(
+        lambda: journal.find(FOCUSED, name=BUTTON_NAME, detail1=1),
+        "%s from the button '%s'" % (FOCUSED, BUTTON_NAME),
+        journal=journal,
+    )
+    activation = journal.find("window:activate", role=Atspi.Role.FRAME, name=FRAME_NAME)
+    assert activation is None, "the frame sent window:activate:\n%s" % journal.dump()
 
 
 def test_key_reaches_the_application(app, journal):
@@ -133,6 +189,12 @@ def text_field(app, journal):
         "the text field '%s' below the frame" % TEXT_FIELD_NAME,
         journal=journal,
     )
+    _give_focus_to_text_field(field, journal)
+    return field
+
+
+def _give_focus_to_text_field(field, journal):
+    """Moves the keyboard focus to the text field and waits for its focus event."""
     events_before = len(journal.events)
     if not Atspi.Component.grab_focus(field):
         pytest.fail("the text field '%s' refused the focus" % TEXT_FIELD_NAME)
@@ -141,7 +203,6 @@ def text_field(app, journal):
         "%s from the text field '%s'" % (FOCUSED, TEXT_FIELD_NAME),
         journal=journal,
     )
-    return field
 
 
 def _text(field):
@@ -326,6 +387,75 @@ def test_label_with_the_focus_is_focusable(app, journal):
         assert states.contains(Atspi.StateType.FOCUSABLE)
     finally:
         close_dialog(app, journal)
+
+
+def test_window_reports_each_loss_and_return_of_the_activation(app, journal, text_field):
+    """Checks: when a window of another application takes the activation, the frame delivers
+    `object:state-changed:active` with the value 0. When the frame is active again, it delivers the value 1
+    again, before the focus event of the text field, its component with the focus.
+
+    Why (wrapper, Orca): the wrapper sends the value 1 once for each activation, so it forgets the window at
+    WINDOW_DEACTIVATED; otherwise the second activation sends nothing. Orca 50 drops its active window for the
+    value 0 and presents a window for the value 1 only when the window is not its active window
+    (`_on_active_changed` in `scripts/default.py`).
+
+    Why (test setup): only a real window manager moves the activation. A second application with a dialog takes
+    it, and at the exit of that application the window manager of the session gives it back to the frame. The
+    text field gets the focus first, so that the focus event after the return has a known source. This test
+    takes the focus from the application of the fixture `app` for a moment, so it must stay behind the tests
+    that send keys.
+    """
+    wait_for(
+        lambda: window_is_active(app.frame),
+        "the state `active` of the window '%s'" % FRAME_NAME,
+        journal=journal,
+    )
+    if not has_focus(text_field):
+        _give_focus_to_text_field(text_field, journal)
+    events_before = len(journal.events)
+    process, output_path = start_application(
+        arguments=[DIALOG_ONLY], stdin=subprocess.PIPE, subdirectory="second-window"
+    )
+    try:
+        def frame_inactive_or_exit():
+            if process.poll() is not None:
+                pytest.fail(
+                    "setup: the second application exited with code %d before its dialog took the activation, "
+                    "see %s" % (process.returncode, output_path)
+                )
+            return journal.find(ACTIVE, role=Atspi.Role.FRAME, name=FRAME_NAME, detail1=0, start=events_before)
+
+        wait_for(
+            frame_inactive_or_exit,
+            "%s with the value 0 from the frame after the dialog of the second application opened; if the "
+            "wrapper did not start, %s says why" % (ACTIVE, output_path),
+            timeout=STARTUP_TIMEOUT_S,
+            journal=journal,
+        )
+        events_before_return = len(journal.events)
+        # The second application now exits, and the frame is the only window of the session.
+        process.stdin.close()
+        wait_for(
+            lambda: process.poll() is not None, "the exit of the second application", timeout=STARTUP_TIMEOUT_S
+        )
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+    activation = wait_for(
+        lambda: journal.find(ACTIVE, role=Atspi.Role.FRAME, name=FRAME_NAME, detail1=1, start=events_before_return),
+        "%s with the value 1 from the frame after the second application exited" % ACTIVE,
+        journal=journal,
+    )
+    focus = wait_for(
+        lambda: journal.find(FOCUSED, name=TEXT_FIELD_NAME, detail1=1, start=events_before_return),
+        "%s from the text field '%s' after the second application exited" % (FOCUSED, TEXT_FIELD_NAME),
+        journal=journal,
+    )
+    assert journal.events.index(activation) < journal.events.index(focus), (
+        "%s came after the focus event of the text field '%s':\n%s" % (ACTIVE, TEXT_FIELD_NAME, journal.dump())
+    )
 
 
 def test_exit_soon_after_a_dialog_is_clean(journal):
