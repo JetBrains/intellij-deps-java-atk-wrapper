@@ -1,0 +1,201 @@
+/*
+ * Java ATK Wrapper for GNOME
+ * Copyright (C) 2026 JetBrains s.r.o.
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * See the GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this library; if not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.GNOME.Accessibility;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.event.KeyEvent;
+import javax.swing.JLabel;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The key events that reach the native layer: the ones of the AWT listener, and the key presses that an application
+ * reports with {@link AtkWrapper#reportKeyEvent} before it handles them.
+ * <p>
+ * The tests call {@code sendKeyEvent} where the AWT listener of the wrapper calls it. The constructor of
+ * {@code AtkWrapper} registers that listener only while accessibility is active, and there is no display to
+ * dispatch a key event to a component.
+ */
+class KeyEventTest extends AtkTestBase {
+
+    // IJPL-261906
+
+    /**
+     * Checks: a key press that the application reports reaches the native layer at the report, and the AWT
+     * listener does not send the same event again. A second report of the same event sends nothing.
+     * <p>
+     * Why (Swing, Orca): {@code DefaultKeyboardFocusManager.dispatchKeyEvent} passes a key event to its component
+     * only while the event is not consumed, and {@code Component.dispatchEventImpl} is the place that calls the
+     * AWT listeners. A key press that an application consumes in its event queue, such as the Backspace of an
+     * editor action, therefore never reaches the listener of the wrapper. Orca 46 presents a deletion only when
+     * the last key it knows is BackSpace or Delete, so it does not speak the first removed character. The report
+     * sends the press before the application changes the text. An event that the application does not consume
+     * reaches the listener after the report. The comment at the listener records that a duplicate press
+     * triggers spurious flat-review commands of Orca.
+     */
+    @Test
+    void reportedKeyPressIsSentOnce() throws Exception {
+        KeyEvent press = keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_BACK_SPACE, KeyEvent.CHAR_UNDEFINED);
+
+        report(press);
+        assertEquals(1, bridge.calls("dispatchKeyEvent").size());
+
+        report(press);
+        listenerGets(press);
+        assertEquals(1, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    /**
+     * Checks: the AWT listener sends a key press, a typed character and a key release that no report preceded.
+     * <p>
+     * Why (wrapper): an application that does not report its key events keeps the path of the listener, and the
+     * events that a report does not cover, the typed character and the release, have no other path.
+     */
+    @Test
+    void listenerSendsTheEventsThatWereNotReported() throws Exception {
+        listenerGets(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_A, 'a'));
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, 'a'));
+        listenerGets(keyEvent(KeyEvent.KEY_RELEASED, KeyEvent.VK_A, 'a'));
+
+        assertEquals(3, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    /**
+     * Checks: two key presses that the application reported before the AWT listener got either of them reach the
+     * native layer once each, also when the listener gets them later.
+     * <p>
+     * Why (Swing, wrapper): during a focus transfer {@code DefaultKeyboardFocusManager} holds the key events in its
+     * type-ahead queue and passes them to the component later, while the event queue of the application already
+     * reported the next keys. The wrapper remembers every sent press, not only the last one, so the listener does
+     * not send an earlier press again, out of order.
+     */
+    @Test
+    void listenerSkipsEveryReportedPress() throws Exception {
+        KeyEvent first = keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_A, 'a');
+        KeyEvent second = keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_B, 'b');
+
+        report(first);
+        report(second);
+        listenerGets(first);
+        listenerGets(second);
+
+        assertEquals(2, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    /**
+     * Checks: a report of a key press that the AWT listener already sent sends nothing.
+     * <p>
+     * Why (wrapper): an application can report a key from a {@code KeyListener} or a key binding, after the event
+     * reached the component and the listener of the wrapper. A second press of the same key would reach the
+     * assistive technology, and Orca takes it for a double press.
+     */
+    @Test
+    void reportOfAPressThatTheListenerSentSendsNothing() throws Exception {
+        KeyEvent press = keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_BACK_SPACE, '\b');
+
+        listenerGets(press);
+        report(press);
+
+        assertEquals(1, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    /**
+     * Checks: after a reported key press, the AWT listener sends a different event of the same key.
+     * <p>
+     * Why (Swing, wrapper): a key that the user holds makes a new {@code KeyEvent} for each repeat, with the same
+     * key code. The wrapper recognizes a reported event by its identity, so a repeat or the next press of the key
+     * is not taken for the reported one.
+     */
+    @Test
+    void listenerSendsTheNextPressOfTheReportedKey() throws Exception {
+        report(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_BACK_SPACE, KeyEvent.CHAR_UNDEFINED));
+        listenerGets(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_BACK_SPACE, KeyEvent.CHAR_UNDEFINED));
+
+        assertEquals(2, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    /**
+     * Checks: a report of a typed character, of a key release or of no event sends nothing, and the AWT listener
+     * still sends the typed character and the release.
+     * <p>
+     * Why (wrapper): the wrapper sends a typed character as a key press, because ATK has no typed event. The
+     * typed character of a consumed shortcut did not reach the assistive technology before, and a report must not
+     * add it as a second key press. The listener keeps the typed character and the release for the events that
+     * the application does not consume.
+     */
+    @Test
+    void reportSendsOnlyAKeyPress() throws Exception {
+        KeyEvent typed = keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\b');
+        KeyEvent released = keyEvent(KeyEvent.KEY_RELEASED, KeyEvent.VK_BACK_SPACE, KeyEvent.CHAR_UNDEFINED);
+
+        report(typed);
+        report(released);
+        report(null);
+        assertTrue(bridge.calls().isEmpty());
+
+        listenerGets(typed);
+        listenerGets(released);
+        assertEquals(2, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    /**
+     * Checks: {@code reportKeyEvent} makes no native call while accessibility is not active, and the AWT listener
+     * then sends the event.
+     * <p>
+     * Why (test setup, wrapper): the tests run without the native library, so accessibility is not active here.
+     * An application can report a key after the wrapper failed to start, and a native call without the library
+     * throws {@code UnsatisfiedLinkError}. The event is not remembered as reported, because nothing was sent. The
+     * same check stops a report while no {@code AtkWrapper} registered the AWT listener, which sends the release
+     * of a reported press; the tests run without that listener, so they cannot show that case.
+     */
+    @Test
+    void reportKeyEventDoesNothingWithoutAccessibility() throws Exception {
+        KeyEvent press = keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_BACK_SPACE, KeyEvent.CHAR_UNDEFINED);
+
+        onEdt(() -> {
+            AtkWrapper.reportKeyEvent(press);
+            return null;
+        });
+        assertTrue(bridge.calls().isEmpty());
+
+        listenerGets(press);
+        assertEquals(1, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    private static KeyEvent keyEvent(int id, int keyCode, char keyChar) throws Exception {
+        return onEdt(() -> new KeyEvent(new JLabel(), id, System.currentTimeMillis(), 0, keyCode, keyChar));
+    }
+
+    /** Reports the event the way {@code reportKeyEvent} does while accessibility is active. */
+    private static void report(KeyEvent event) throws Exception {
+        onEdt(() -> {
+            AtkWrapper.sendReportedKeyEvent(event);
+            return null;
+        });
+    }
+
+    /** Passes the event to the wrapper the way its AWT listener does. */
+    private static void listenerGets(KeyEvent event) throws Exception {
+        onEdt(() -> {
+            AtkWrapper.sendKeyEvent(event);
+            return null;
+        });
+    }
+}
