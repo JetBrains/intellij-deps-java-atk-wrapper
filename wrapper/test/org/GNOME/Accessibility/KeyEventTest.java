@@ -26,8 +26,8 @@ import javax.swing.JLabel;
 import org.junit.jupiter.api.Test;
 
 /**
- * The key events that reach the native layer: the ones of the AWT listener, and the key presses that an application
- * reports with {@link AtkWrapper#reportKeyEvent} before it handles them.
+ * The key events that reach the native layer: the presses and the releases of the AWT listener, and the key
+ * presses that an application reports with {@link AtkWrapper#reportKeyEvent} before it handles them.
  * <p>
  * The tests call {@code sendKeyEvent} where the AWT listener of the wrapper calls it. The constructor of
  * {@code AtkWrapper} registers that listener only while accessibility is active, and there is no display to
@@ -63,18 +63,76 @@ class KeyEventTest extends AtkTestBase {
     }
 
     /**
-     * Checks: the AWT listener sends a key press, a typed character and a key release that no report preceded.
+     * Checks: the AWT listener sends a key press and a key release that no report preceded.
      * <p>
      * Why (wrapper): an application that does not report its key events keeps the path of the listener, and the
-     * events that a report does not cover, the typed character and the release, have no other path.
+     * release, which a report does not cover, has no other path.
      */
     @Test
     void listenerSendsTheEventsThatWereNotReported() throws Exception {
         listenerGets(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_A, 'a'));
-        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, 'a'));
         listenerGets(keyEvent(KeyEvent.KEY_RELEASED, KeyEvent.VK_A, 'a'));
 
+        assertEquals(2, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    /**
+     * Checks: the AWT listener does not send the typed character of a key press that it sent, neither the one of
+     * BackSpace nor the one of a letter, and still sends the press and the release of the key.
+     * <p>
+     * Why (ATK, Orca, wrapper): ATK has a key press and a key release only, and {@code AtkKeyEvent} makes a press
+     * of a typed character. The typed character of BackSpace is {@code '\b'}, so that press had the key value 8
+     * and not the one of the key BackSpace. Orca 46 handles a key at once and a text change from a queue, so it
+     * knew that press before the deletion, did not take BackSpace for its cause and did not speak the removed
+     * character of a {@code JTextField} (IJPL-261906). The typed character of a letter was a second press of the
+     * same key, and Orca spoke the letter twice.
+     */
+    @Test
+    void listenerDoesNotSendTheTypedCharacterOfASentPress() throws Exception {
+        listenerGets(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_BACK_SPACE, '\b'));
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\b'));
+        listenerGets(keyEvent(KeyEvent.KEY_RELEASED, KeyEvent.VK_BACK_SPACE, '\b'));
+        assertEquals(2, bridge.calls("dispatchKeyEvent").size());
+
+        listenerGets(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_A, 'a'));
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, 'a'));
         assertEquals(3, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    /**
+     * Checks: the AWT listener does not send the typed character of a reported key press either.
+     * <p>
+     * Why (Swing, wrapper): an application that handles a key in its event queue reports the press, and the typed
+     * character of the key can still reach the component, for example when the application did not consume the
+     * press. The press reached the assistive technology through the report, so the typed character is a second
+     * press of the same key, as on the path of the listener.
+     */
+    @Test
+    void listenerDoesNotSendTheTypedCharacterOfAReportedPress() throws Exception {
+        report(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_BACK_SPACE, '\b'));
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\b'));
+
+        assertEquals(1, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    /**
+     * Checks: the AWT listener sends a typed character whose press did not reach the native layer: one with no
+     * press before it, and one that comes after the release of the press of the same character.
+     * <p>
+     * Why (Swing, wrapper): an application can consume a key press without a report, and an input method can make
+     * a character without a press of its own. The typed character is then the only key event of the character for
+     * the assistive technology, and the wrapper keeps sending it as a press, as it did before it dropped the typed
+     * character of a sent press.
+     */
+    @Test
+    void listenerSendsATypedCharacterWhosePressWasNotSent() throws Exception {
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, 'b'));
+        assertEquals(1, bridge.calls("dispatchKeyEvent").size());
+
+        listenerGets(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_A, 'a'));
+        listenerGets(keyEvent(KeyEvent.KEY_RELEASED, KeyEvent.VK_A, 'a'));
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, 'a'));
+        assertEquals(4, bridge.calls("dispatchKeyEvent").size());
     }
 
     /**
@@ -97,6 +155,67 @@ class KeyEventTest extends AtkTestBase {
         listenerGets(second);
 
         assertEquals(2, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    /**
+     * Checks: when the application reported two key presses before the AWT listener got the first one, the
+     * listener does not send the typed character of either press, and sends both releases.
+     * <p>
+     * Why (Swing, Orca, wrapper): during a focus transfer {@code DefaultKeyboardFocusManager} holds the key events
+     * in its type-ahead queue, see {@link #listenerSkipsEveryReportedPress}, and passes each press to the
+     * component with its typed character and its release after it. The last sent press is then the second one,
+     * so the wrapper took the typed character of the first press for a character of its own and sent it as a
+     * press, and Orca spoke the letter twice.
+     */
+    @Test
+    void listenerDoesNotSendTheTypedCharactersOfPressesReportedAhead() throws Exception {
+        KeyEvent first = keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_A, 'a');
+        KeyEvent second = keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_B, 'b');
+
+        report(first);
+        report(second);
+        listenerGets(first);
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, 'a'));
+        listenerGets(keyEvent(KeyEvent.KEY_RELEASED, KeyEvent.VK_A, 'a'));
+        listenerGets(second);
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, 'b'));
+        listenerGets(keyEvent(KeyEvent.KEY_RELEASED, KeyEvent.VK_B, 'b'));
+
+        assertEquals(4, bridge.calls("dispatchKeyEvent").size(), () -> "calls: " + bridge.calls());
+    }
+
+    /**
+     * Checks: the AWT listener sends a typed character that differs from the character of the key press before
+     * it, while that press has no release yet.
+     * <p>
+     * Why (Swing, wrapper): an input method or a compose sequence makes a character that the press of the key
+     * does not carry. The typed character is then the only key event of that character for the assistive
+     * technology, so the wrapper drops a typed character only when it is the one of the press.
+     */
+    @Test
+    void listenerSendsATypedCharacterThatDiffersFromItsPress() throws Exception {
+        listenerGets(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_E, 'e'));
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\u00e9'));
+
+        assertEquals(2, bridge.calls("dispatchKeyEvent").size(), () -> "calls: " + bridge.calls());
+    }
+
+    /**
+     * Checks: for a key that the user holds, the AWT listener sends each repeated press and no typed character.
+     * <p>
+     * Why (Swing, wrapper): a held key makes a new press and a new typed character for each repeat, with one
+     * release at the end. Each press becomes the press whose typed character the wrapper drops, so a repeat is
+     * not spoken twice either.
+     */
+    @Test
+    void listenerDoesNotSendTheTypedCharactersOfARepeatedKey() throws Exception {
+        for (int repeat = 0; repeat < 3; repeat++) {
+            listenerGets(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_A, 'a'));
+            listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, 'a'));
+        }
+        listenerGets(keyEvent(KeyEvent.KEY_RELEASED, KeyEvent.VK_A, 'a'));
+
+        assertEquals(4, bridge.calls("dispatchKeyEvent").size(), () -> "calls: " + bridge.calls());
     }
 
     /**
@@ -133,12 +252,12 @@ class KeyEventTest extends AtkTestBase {
 
     /**
      * Checks: a report of a typed character, of a key release or of no event sends nothing, and the AWT listener
-     * still sends the typed character and the release.
+     * still sends the release.
      * <p>
-     * Why (wrapper): the wrapper sends a typed character as a key press, because ATK has no typed event. The
-     * typed character of a consumed shortcut did not reach the assistive technology before, and a report must not
-     * add it as a second key press. The listener keeps the typed character and the release for the events that
-     * the application does not consume.
+     * Why (wrapper): an application reports every key event before it handles it, and only the press is new for
+     * the assistive technology at that moment. The typed character of a sent press is not sent at all, see
+     * {@code listenerDoesNotSendTheTypedCharacterOfASentPress}. The release keeps the path of the listener, where
+     * it arrives also after a consumed press, and a report must not send it a second time.
      */
     @Test
     void reportSendsOnlyAKeyPress() throws Exception {
@@ -150,9 +269,8 @@ class KeyEventTest extends AtkTestBase {
         report(null);
         assertTrue(bridge.calls().isEmpty());
 
-        listenerGets(typed);
         listenerGets(released);
-        assertEquals(2, bridge.calls("dispatchKeyEvent").size());
+        assertEquals(1, bridge.calls("dispatchKeyEvent").size());
     }
 
     /**

@@ -84,6 +84,12 @@ checks that the application still runs: keep it last.
 `orca_speech.py` reads the phrases from the debug log of Orca, so no audio is needed.
 
 - `press(keysym)` sends a real key through the X server.
+- Orca gets its keys from the wrapper, not from the X server: `start_orca` sets `ATSPI_USE_LEGACY_DEVICE`, so
+  libatspi gives Orca the keys that the toolkit reports. Only so a test sees a key that the wrapper did not send
+  or sent twice.
+- A test that types into a component of the shared application puts a known text there first: the tests of a
+  module share one application.
+- `wait_for_phrase(..., exact=True)` for a single letter, which is a part of many phrases.
 - `orca.mark()` before an action, then `orca.wait_for_phrase(text, mark=...)`: waits for a phrase after the mark
   that contains `text`, in any letter case.
 - Wait for the event on the bus first, then for the phrase: a missing event is a failure of the wrapper or of the

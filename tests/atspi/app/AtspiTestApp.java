@@ -20,6 +20,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Frame;
+import java.awt.KeyboardFocusManager;
 import java.awt.Toolkit;
 import java.awt.event.KeyEvent;
 import java.lang.ref.WeakReference;
@@ -42,12 +43,14 @@ import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.LayoutFocusTraversalPolicy;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 
 /**
  * The Swing application of the AT-SPI integration tests in {@code tests/atspi/}. The tests start it with the
  * wrapper as its assistive technology and look at it through the AT-SPI bus. It knows nothing about the wrapper:
  * the JDK loads the wrapper from {@code javax.accessibility.assistive_technologies}, as in production. Only
- * {@link #lateWrapper()} creates the wrapper itself, and only {@link #announce} calls a method of it.
+ * {@link #lateWrapper()} creates the wrapper itself, and only {@link #announce} and
+ * {@link #handleBackSpaceInEditor} call methods of it.
  * <p>
  * The tests find the window by {@link #FRAME_TITLE} and the components by their names, so a change of a name here
  * needs the same change in {@code conftest.py}, {@code test_atspi.py} or {@code test_orca.py}.
@@ -88,6 +91,15 @@ public final class AtspiTestApp {
     static final String POLITE_ANNOUNCEMENT = "Indexing finished";
     /** Printed after the two announcements, with the results of the two calls behind it. */
     static final String ANNOUNCE_RESULT_MESSAGE = "AtspiTestApp: announce returned ";
+
+    /**
+     * Two text fields with the same text, for the key echo and the deleted characters of test_orca.py. Swing
+     * erases a character of {@link #PLAIN_TEXT_FIELD_NAME} itself. The application handles BackSpace in
+     * {@link #EDITOR_TEXT_FIELD_NAME} before Swing does, see {@link #handleBackSpaceInEditor}.
+     */
+    static final String ERASE_TEXT = "Hey";
+    static final String PLAIN_TEXT_FIELD_NAME = "Plain text";
+    static final String EDITOR_TEXT_FIELD_NAME = "Editor text";
 
     /** The argument that makes the application run {@link #lateWrapper()} and not show the test window. */
     static final String LATE_WRAPPER = "late-wrapper";
@@ -164,10 +176,53 @@ public final class AtspiTestApp {
             announceButton.addActionListener(event -> announce(announceButton.getAccessibleContext()));
             panel.add(announceButton);
 
+            // The text fields of the tests of Backspace in test_orca.py. They come behind the components that
+            // the tests reach with the Tab key: the tests give them the focus themselves.
+            JTextField plainField = new JTextField(ERASE_TEXT, 6);
+            plainField.getAccessibleContext().setAccessibleName(PLAIN_TEXT_FIELD_NAME);
+            panel.add(plainField);
+            JTextField editorField = new JTextField(ERASE_TEXT, 6);
+            editorField.getAccessibleContext().setAccessibleName(EDITOR_TEXT_FIELD_NAME);
+            panel.add(editorField);
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(
+                    event -> event.getComponent() == editorField && handleBackSpaceInEditor(editorField, event));
+
             frame.pack();
             frame.setLocationRelativeTo(null);
             frame.setVisible(true);
         });
+    }
+
+    /**
+     * Erases the character before the caret of {@code field} for a press of BackSpace and consumes the event, so
+     * that Swing does not get it. Returns whether it handled the event.
+     * <p>
+     * This is an application that handles the shortcuts of its editor in its event queue: AWT then does not call
+     * the AWT listener of the wrapper for the press. The application reports the press with
+     * {@code AtkWrapper.reportKeyEvent} before it changes the text. It finds the method by the name of the class,
+     * because it is compiled without the jar of the wrapper. A wrapper without the method gets no report, and the
+     * field is erased anyway.
+     */
+    private static boolean handleBackSpaceInEditor(JTextField field, KeyEvent event) {
+        if (event.getID() != KeyEvent.KEY_PRESSED || event.getKeyCode() != KeyEvent.VK_BACK_SPACE
+                || event.getModifiersEx() != 0) {
+            return false;
+        }
+        try {
+            Class.forName(WRAPPER_CLASS).getMethod("reportKeyEvent", KeyEvent.class).invoke(null, event);
+        } catch (ReflectiveOperationException e) {
+            e.printStackTrace();
+        }
+        int caret = field.getCaretPosition();
+        if (caret > 0) {
+            try {
+                field.getDocument().remove(caret - 1, 1);
+            } catch (BadLocationException e) {
+                e.printStackTrace();
+            }
+        }
+        event.consume();
+        return true;
     }
 
     /**
