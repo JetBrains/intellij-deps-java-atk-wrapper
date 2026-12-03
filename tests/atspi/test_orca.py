@@ -33,13 +33,15 @@ from gi.repository import Atspi  # noqa: E402
 from conftest import (
     DIALOG_CANCEL_NAME, DIALOG_CHECK_BOX_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, DIALOG_ONLY,
     FIRST_DIALOG_BUTTON_NAME, FIRST_DIALOG_NAME, FRAME_NAME, KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ESCAPE, KEY_F10,
-    KEY_LEFT, KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_X, STARTUP_TIMEOUT_S, close_dialog, find_descendant,
+    KEY_LEFT, KEY_Q, KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_X, KEY_Z, STARTUP_TIMEOUT_S, close_dialog, find_descendant,
     focus_show_dialog_button, give_focus, has_focus, late_wrapper_application, press, press_for_focus,
     start_application, wait_for, window_is_active,
 )
 from orca_speech import start_orca
 
 FOCUSED = "object:state-changed:focused"
+ACTIVE_DESCENDANT_CHANGED = "object:active-descendant-changed"
+ANNOUNCEMENT = "object:announcement"
 CARET_MOVED = "object:text-caret-moved"
 TEXT_INSERTED = "object:text-changed:insert"
 TEXT_DELETED = "object:text-changed:delete"
@@ -92,6 +94,15 @@ ERASED_LETTERS = ("y", "e")
 TYPED_LETTER = "x"
 # Orca says the name of the key BackSpace as its key echo.
 BACKSPACE_PHRASE = "backspace"
+
+# The list of AtspiTestApp that narrows, see NARROWING_LIST_NAME and NARROWING_LIST_ROWS there: the key X puts the
+# next element into the selected row.
+NARROWING_LIST_NAME = "Narrowing list"
+NARROWING_LIST_FIRST_ROW = "apple"
+NARROWING_LIST_SECOND_ROW = "banana"
+# The list has four rows. The key X leaves three, and then the key Z, which removes the last row, leaves two.
+NARROWING_LIST_COUNT_AFTER_X = "list with 3 items"
+NARROWING_LIST_COUNT_AFTER_Z = "list with 2 items"
 
 
 @pytest.fixture(scope="module")
@@ -492,6 +503,122 @@ def test_orca_says_backspace_and_erased_letter_when_application_handles_key(app,
     here Orca itself hears the keys and the deletions in their order on the bus.
     """
     _erase_letters_and_listen(app, journal, orca, EDITOR_TEXT_FIELD_NAME)
+
+
+def _focus_narrowing_list_on_its_first_row(app, journal, orca):
+    """Gives the focus to the list that narrows and selects its first row with the key Right, unless a row is
+    selected already. Returns when Orca is done with it."""
+    narrowing_list = wait_for(
+        lambda: find_descendant(app.frame, NARROWING_LIST_NAME),
+        "setup: the list '%s' below the frame" % NARROWING_LIST_NAME,
+        journal=journal,
+    )
+    if has_focus(narrowing_list):
+        return
+    give_focus(narrowing_list, NARROWING_LIST_NAME, journal)
+    events_before = len(journal.events)
+    speech_before = orca.mark()
+    press(KEY_RIGHT)
+    wait_for(
+        lambda: _event_since(journal, events_before, ACTIVE_DESCENDANT_CHANGED, NARROWING_LIST_NAME),
+        "setup: %s from the list after the key Right" % ACTIVE_DESCENDANT_CHANGED,
+        journal=journal,
+    )
+    # The list has no selection at first, so the key selects the first row. Orca has this row in focus only
+    # after it presented it.
+    orca.wait_for_phrase(
+        NARROWING_LIST_FIRST_ROW,
+        mark=speech_before,
+        what="setup: Orca to say '%s', the row that the key Right selects" % NARROWING_LIST_FIRST_ROW,
+        journal=journal,
+    )
+    orca.wait_until_quiet()
+
+
+def _press_and_listen_to_list(journal, orca, key, key_name, item, count_phrase):
+    """Presses a key that changes the list that narrows. Waits for the event that presents the list, then for
+    Orca to say the selected item and the number of items."""
+    events_before = len(journal.events)
+    speech_before = orca.mark()
+
+    press(key)
+
+    wait_for(
+        lambda: _event_since(journal, events_before, ACTIVE_DESCENDANT_CHANGED, NARROWING_LIST_NAME),
+        "%s from the list after the key %s" % (ACTIVE_DESCENDANT_CHANGED, key_name),
+        journal=journal,
+    )
+    orca.wait_for_phrase(
+        item,
+        mark=speech_before,
+        what="key %s: Orca to say '%s', the selected item" % (key_name, item),
+        journal=journal,
+    )
+    orca.wait_for_phrase(
+        count_phrase,
+        mark=speech_before,
+        what="key %s: Orca to say '%s', the number of items that are left" % (key_name, count_phrase),
+        journal=journal,
+    )
+    orca.wait_until_quiet()
+    assert not _event_since(journal, events_before, ANNOUNCEMENT, NARROWING_LIST_NAME), (
+        "the list sent an announcement after the key %s: Orca must say the list in its own words" % key_name
+    )
+
+
+def test_orca_says_item_and_item_count_when_new_element_comes_into_selected_row(app, journal, orca):
+    """Checks: when a list puts another element into its selected row, loses an item and reports the row as the
+    active descendant again, Orca says the new element and the number of items that are left, and the wrapper
+    sends no announcement.
+
+    Why (Swing, Orca, wrapper): a completion list narrows while the user types, and its selected row
+    keeps its index. A child of a `JList` is bound to its index, so the object that Orca has in focus gets the
+    name of the new element, and a new object of the row has the same name and the same parent. The Java script
+    of Orca 46 takes two such objects for one object and says nothing. The wrapper now sends the focus of the
+    list and then reports the list itself as its active descendant: Orca puts its focus on the list and says
+    the selected item and the number of items in its own words, as it does when the list gets the focus. The
+    unit tests check the events of the wrapper; only here Orca itself decides what it says.
+    """
+    _focus_narrowing_list_on_its_first_row(app, journal, orca)
+
+    _press_and_listen_to_list(journal, orca, KEY_X, "X", NARROWING_LIST_SECOND_ROW, NARROWING_LIST_COUNT_AFTER_X)
+
+
+def test_orca_says_item_and_item_count_again_when_list_gets_shorter(app, journal, orca):
+    """Checks: when a list in focus loses an item after a key and its selected item stays, Orca says the
+    selected item and the number of items that are left, also directly after an earlier presentation of the
+    list.
+
+    Why (Swing, Orca, wrapper): a completion list gets shorter with each typed letter. Swing reports
+    the change of the model only as `object:visible-data-changed`, which Orca 46 does not present. After the
+    presentation of the test above, the focus of Orca is on the list, and a report of the list as its active
+    descendant leaves it there and says nothing. The focus event that the wrapper sends first puts the focus of
+    Orca on the selected item, so the report presents the list again. The unit tests check the events of the
+    wrapper; only here Orca itself decides what it says.
+
+    The test needs the state that the test above leaves: the list has the focus, its first row is selected, and
+    Orca presented the list once.
+    """
+    _focus_narrowing_list_on_its_first_row(app, journal, orca)
+
+    _press_and_listen_to_list(journal, orca, KEY_Z, "Z", NARROWING_LIST_SECOND_ROW, NARROWING_LIST_COUNT_AFTER_Z)
+
+
+def test_orca_says_item_and_item_count_when_key_leaves_list_as_it_is(app, journal, orca):
+    """Checks: when the model of a list in focus reports a change after a key, and the list has the same items
+    and the same selected item as before, Orca says the selected item and the number of items again.
+
+    Why (Swing, Orca, wrapper): a completion list makes its content again for each typed letter, also
+    when the letter leaves the same items. The user then heard only the echo of the key and did not know that
+    the list is still open. The wrapper presents the list after each key that the model answers with a change.
+    The unit tests check the events of the wrapper; only here Orca itself decides what it says.
+
+    The test needs the state that the tests above leave: the list has the focus, its first row is selected, and
+    two rows are left.
+    """
+    _focus_narrowing_list_on_its_first_row(app, journal, orca)
+
+    _press_and_listen_to_list(journal, orca, KEY_Q, "Q", NARROWING_LIST_SECOND_ROW, NARROWING_LIST_COUNT_AFTER_Z)
 
 
 def test_orca_announces_first_dialog_of_new_application(journal, orca):

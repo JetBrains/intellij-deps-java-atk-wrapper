@@ -22,12 +22,15 @@ import java.awt.Container;
 import java.awt.Frame;
 import java.awt.KeyboardFocusManager;
 import java.awt.Toolkit;
+import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
+import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -35,6 +38,7 @@ import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
@@ -98,6 +102,16 @@ public final class AtspiTestApp {
      * {@link #EDITOR_TEXT_FIELD_NAME} before Swing does, see {@link #handleBackSpaceInEditor}.
      */
     static final String ERASE_TEXT = "Hey";
+
+    /**
+     * The list of the tests of a list that narrows in {@code test_orca.py}, and its rows. The key X puts the next
+     * element into the selected row, see {@link #narrowList}. The key Z removes the last row and leaves the
+     * selected row as it is, see {@link #shortenList}. The key Q makes the model report a change that leaves
+     * the list as it is. No row starts with a letter of these keys: a JList selects the row that starts with a
+     * typed letter. No name is a part of another one.
+     */
+    static final String NARROWING_LIST_NAME = "Narrowing list";
+    static final String[] NARROWING_LIST_ROWS = {"apple", "banana", "cherry", "damson"};
     static final String PLAIN_TEXT_FIELD_NAME = "Plain text";
     static final String EDITOR_TEXT_FIELD_NAME = "Editor text";
 
@@ -187,10 +201,71 @@ public final class AtspiTestApp {
             KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(
                     event -> event.getComponent() == editorField && handleBackSpaceInEditor(editorField, event));
 
+            // The list of the test of a list that narrows in test_orca.py. It comes last: the test gives it the
+            // focus itself. Its rows are side by side, so it is not higher than the button "First": the focus
+            // traversal policy gives the first focus to the highest component of a row.
+            DefaultListModel<String> narrowingModel = new DefaultListModel<>();
+            for (String row : NARROWING_LIST_ROWS) {
+                narrowingModel.addElement(row);
+            }
+            JList<String> narrowingList = new JList<>(narrowingModel);
+            narrowingList.setLayoutOrientation(JList.HORIZONTAL_WRAP);
+            narrowingList.setVisibleRowCount(1);
+            narrowingList.getAccessibleContext().setAccessibleName(NARROWING_LIST_NAME);
+            narrowingList.addKeyListener(new KeyAdapter() {
+                @Override
+                public void keyPressed(KeyEvent event) {
+                    if (event.getKeyCode() == KeyEvent.VK_X) {
+                        narrowList(narrowingList, narrowingModel);
+                    } else if (event.getKeyCode() == KeyEvent.VK_Z) {
+                        shortenList(narrowingList, narrowingModel);
+                    } else if (event.getKeyCode() == KeyEvent.VK_Q) {
+                        // A completion list makes its content again for a typed character that leaves the
+                        // same items.
+                        int last = narrowingModel.getSize() - 1;
+                        narrowingModel.set(last, narrowingModel.get(last));
+                    }
+                }
+            });
+            panel.add(narrowingList);
+
             frame.pack();
             frame.setLocationRelativeTo(null);
             frame.setVisible(true);
         });
+    }
+
+    /**
+     * Removes the last row of {@code model}, unless it is the selected row of {@code list}.
+     * <p>
+     * This is a completion list that loses items while its selected item stays: Swing reports only a change of
+     * the visible data.
+     */
+    private static void shortenList(JList<String> list, DefaultListModel<String> model) {
+        int last = model.getSize() - 1;
+        if (last > list.getSelectedIndex()) {
+            model.remove(last);
+        }
+    }
+
+    /**
+     * Puts the next element of {@code model} into the selected row of {@code list}, removes the row behind it and
+     * reports the selected row as the active descendant.
+     * <p>
+     * This is a completion list that narrows while the user types: another element comes under the selected
+     * index, Swing fires no change of the selection because the index is the same, and the application fires the
+     * change of the active descendant itself.
+     */
+    private static void narrowList(JList<String> list, DefaultListModel<String> model) {
+        int index = list.getSelectedIndex();
+        if (index < 0 || index >= model.getSize() - 1) {
+            return;
+        }
+        model.set(index, model.get(index + 1));
+        model.remove(index + 1);
+        AccessibleContext context = list.getAccessibleContext();
+        Accessible child = context.getAccessibleChild(index);
+        context.firePropertyChange(AccessibleContext.ACCESSIBLE_ACTIVE_DESCENDANT_PROPERTY, null, child);
     }
 
     /**
