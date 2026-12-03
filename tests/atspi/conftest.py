@@ -122,7 +122,9 @@ KEY_DOWN = 0xFF54
 KEY_END = 0xFF57
 KEY_F10 = 0xFFC7
 KEY_SPACE = 0x0020
+KEY_Q = 0x0071
 KEY_X = 0x0078
+KEY_Z = 0x007A
 
 _FOCUSED = "object:state-changed:focused"
 
