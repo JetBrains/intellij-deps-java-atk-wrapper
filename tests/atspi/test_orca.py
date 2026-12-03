@@ -24,17 +24,25 @@ import os
 import shutil
 import subprocess
 
+import gi
 import pytest
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi  # noqa: E402
 
 from conftest import (
     DIALOG_CANCEL_NAME, DIALOG_CHECK_BOX_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, DIALOG_ONLY,
-    FIRST_DIALOG_BUTTON_NAME, FIRST_DIALOG_NAME, FRAME_NAME, KEY_DOWN, KEY_ESCAPE, KEY_F10, KEY_LEFT, KEY_RIGHT,
-    KEY_SPACE, KEY_TAB, STARTUP_TIMEOUT_S, close_dialog, find_descendant, focus_show_dialog_button, has_focus,
-    late_wrapper_application, press, press_for_focus, start_application, wait_for, window_is_active,
+    FIRST_DIALOG_BUTTON_NAME, FIRST_DIALOG_NAME, FRAME_NAME, KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ESCAPE, KEY_F10,
+    KEY_LEFT, KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_X, STARTUP_TIMEOUT_S, close_dialog, find_descendant,
+    focus_show_dialog_button, give_focus, has_focus, late_wrapper_application, press, press_for_focus,
+    start_application, wait_for, window_is_active,
 )
 from orca_speech import start_orca
 
 FOCUSED = "object:state-changed:focused"
+CARET_MOVED = "object:text-caret-moved"
+TEXT_INSERTED = "object:text-changed:insert"
+TEXT_DELETED = "object:text-changed:delete"
 
 # The key to press, its name, the accessible name of the menu entry that gets the focus, and the part of that
 # name that Orca must say. The names are those of the menus of AtspiTestApp.
@@ -71,6 +79,19 @@ DIALOG_TAB_STEPS = (
     (DIALOG_MESSAGE, ("assistive tools detected",)),
     (DIALOG_CHECK_BOX_NAME, ("optimize behavior", "checked")),
 )
+
+# The two text fields of AtspiTestApp, see PLAIN_TEXT_FIELD_NAME and EDITOR_TEXT_FIELD_NAME there: Swing erases a
+# character of the first one itself, the application erases a character of the second one in a
+# KeyEventDispatcher, as an application that handles its own shortcuts does. Each test puts the text FIELD_TEXT
+# into the field first, so that the tests do not depend on each other. The tests erase and type lowercase letters
+# only: Orca says "cap" before a capital.
+PLAIN_TEXT_FIELD_NAME = "Plain text"
+EDITOR_TEXT_FIELD_NAME = "Editor text"
+FIELD_TEXT = "Hey"
+ERASED_LETTERS = ("y", "e")
+TYPED_LETTER = "x"
+# Orca says the name of the key BackSpace as its key echo.
+BACKSPACE_PHRASE = "backspace"
 
 
 @pytest.fixture(scope="module")
@@ -338,6 +359,139 @@ def test_orca_announces_tab_navigation_in_dialog(app, journal, orca):
                 assert not wrong_state, "step %d: Orca said %r for the selected check box" % (number, wrong_state)
     finally:
         close_dialog(app, journal)
+
+
+def _event_since(journal, start, event_type, name):
+    for event in journal.events[start:]:
+        if event.type.startswith(event_type) and event.name == name:
+            return event
+    return None
+
+
+def _focus_text_field_at_its_end(app, journal, orca, field_name):
+    """Puts FIELD_TEXT into the text field `field_name`, gives it the focus, puts the caret behind the text and
+    waits until Orca is done with the setup. Returns the text field."""
+    field = wait_for(
+        lambda: find_descendant(app.frame, field_name),
+        "setup: the text field '%s' below the frame" % field_name,
+        journal=journal,
+    )
+    if Atspi.Text.get_text(field, 0, -1) != FIELD_TEXT:
+        if not Atspi.EditableText.set_text_contents(field, FIELD_TEXT):
+            pytest.fail("setup: '%s' refused the text '%s'" % (field_name, FIELD_TEXT))
+        wait_for(
+            lambda: Atspi.Text.get_text(field, 0, -1) == FIELD_TEXT,
+            "setup: the text '%s' in '%s'" % (FIELD_TEXT, field_name),
+            journal=journal,
+        )
+    give_focus(field, field_name, journal)
+    if Atspi.Text.get_caret_offset(field) != Atspi.Text.get_character_count(field):
+        events_before = len(journal.events)
+        press(KEY_END)
+        wait_for(
+            lambda: _event_since(journal, events_before, CARET_MOVED, field_name),
+            "setup: %s from '%s' after the key End" % (CARET_MOVED, field_name),
+            journal=journal,
+        )
+    # Orca says the focus change of the setup late. It must not mix with the speech of the keys.
+    orca.wait_until_quiet()
+    return field
+
+
+def _erase_letters_and_listen(app, journal, orca, field_name):
+    """Erases ERASED_LETTERS, the last letters of FIELD_TEXT, in the text field `field_name` with BackSpace.
+    After each key it waits for the deletion on the bus, then for Orca to say "backspace" and the erased
+    letter."""
+    _focus_text_field_at_its_end(app, journal, orca, field_name)
+
+    for number, letter in enumerate(ERASED_LETTERS, start=1):
+        step = "BackSpace %d in '%s'" % (number, field_name)
+        events_before = len(journal.events)
+        speech_before = orca.mark()
+
+        press(KEY_BACKSPACE)
+
+        wait_for(
+            lambda: _event_since(journal, events_before, TEXT_DELETED, field_name),
+            "%s: %s from the text field" % (step, TEXT_DELETED),
+            journal=journal,
+        )
+        orca.wait_for_phrase(
+            BACKSPACE_PHRASE,
+            mark=speech_before,
+            what="%s: Orca to say '%s', the key echo" % (step, BACKSPACE_PHRASE),
+            journal=journal,
+        )
+        # "e" is also a part of "backspace", so the letter must be a phrase of its own.
+        orca.wait_for_phrase(
+            letter,
+            mark=speech_before,
+            what="%s: Orca to say '%s', the erased letter" % (step, letter),
+            journal=journal,
+            exact=True,
+        )
+        # The phrases of this key must not mix with those of the next one.
+        orca.wait_until_quiet()
+
+
+def test_orca_says_typed_letter_once(app, journal, orca):
+    """Checks: when the user types a letter into a text field, Orca says the letter, and says it once.
+
+    Why (ATK, Orca, wrapper): Swing makes three events of a letter key: the press, the typed character and the
+    release. ATK has a press and a release only, and the wrapper sent the typed character as a second press of
+    the same key: Orca 46 said the letter twice. The wrapper now sends no typed character (IJPL-261906). This
+    test also shows that Orca still gets the letter from the press alone. The unit tests check the calls of the
+    native layer; only here Orca itself hears the key.
+    """
+    _focus_text_field_at_its_end(app, journal, orca, PLAIN_TEXT_FIELD_NAME)
+    events_before = len(journal.events)
+    speech_before = orca.mark()
+
+    press(KEY_X)
+
+    wait_for(
+        lambda: _event_since(journal, events_before, TEXT_INSERTED, PLAIN_TEXT_FIELD_NAME),
+        "%s from the text field after the key %s" % (TEXT_INSERTED, TYPED_LETTER),
+        journal=journal,
+    )
+    orca.wait_for_phrase(
+        TYPED_LETTER,
+        mark=speech_before,
+        what="Orca to say '%s', the typed letter" % TYPED_LETTER,
+        journal=journal,
+        exact=True,
+    )
+    orca.wait_until_quiet()
+    said = [phrase for phrase in orca.since(speech_before) if phrase.strip().lower() == TYPED_LETTER]
+    assert len(said) == 1, "Orca said the typed letter %d times: %r" % (len(said), orca.since(speech_before))
+
+
+def test_orca_says_backspace_and_erased_letter_in_text_field(app, journal, orca):
+    """Checks: when the user erases letters of a plain `JTextField` with BackSpace, Orca says "backspace" and
+    the letter that went away, for each key, also for the first one.
+
+    Why (ATK, Orca, wrapper): Orca 46 presents a deletion only when the last key it knows is BackSpace or
+    Delete, and says the deleted character from the text of `object:text-changed:delete`. Swing makes a typed
+    character `'\b'` of BackSpace, and the wrapper sent it as a second press with the key value 8. Orca handles
+    a key at once and a text change from a queue, so that press was its last key when it came to the deletion:
+    Orca said "backspace" and not the letter. The wrapper now sends no typed character (IJPL-261906). The unit
+    tests check the calls of the native layer; only here the keys and the deletion meet in Orca.
+    """
+    _erase_letters_and_listen(app, journal, orca, PLAIN_TEXT_FIELD_NAME)
+
+
+def test_orca_says_backspace_and_erased_letter_when_application_handles_key(app, journal, orca):
+    """Checks: when an application handles BackSpace before Swing does, consumes the key and erases the letter
+    itself, Orca still says "backspace" and the letter that went away, also for the first key.
+
+    Why (AWT, Orca, wrapper): an application that handles the shortcuts of its editor in its event queue
+    consumes the press. AWT then does not call the AWT listener of the wrapper, so Orca got only the release of
+    BackSpace, after the deletion: it gave no key echo and did not say the first erased letter (IJPL-261906).
+    Such an application now reports the press with `AtkWrapper.reportKeyEvent` before it changes the text, and
+    AtspiTestApp does the same in a KeyEventDispatcher. The unit tests check the calls of the native layer; only
+    here Orca itself hears the keys and the deletions in their order on the bus.
+    """
+    _erase_letters_and_listen(app, journal, orca, EDITOR_TEXT_FIELD_NAME)
 
 
 def test_orca_announces_first_dialog_of_new_application(journal, orca):

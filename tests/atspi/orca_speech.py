@@ -109,13 +109,19 @@ class Orca:
         if self.process.poll() is not None:
             pytest.fail("Orca exited with code %d, see orca-output.log" % self.process.returncode)
 
-    def wait_for_phrase(self, text, mark=0, what=None, timeout=SPEECH_TIMEOUT_S, journal=None):
-        """Waits until Orca says a phrase that contains `text`, in any letter case, after `mark`."""
+    def wait_for_phrase(self, text, mark=0, what=None, timeout=SPEECH_TIMEOUT_S, journal=None, exact=False):
+        """Waits until Orca says a phrase that contains `text`, in any letter case, after `mark`. With `exact`, the
+        phrase must be `text` and nothing else, apart from spaces around it: a single letter is a part of many
+        phrases."""
         wanted = text.lower()
+
+        def matches(phrase):
+            phrase = phrase.lower()
+            return phrase.strip() == wanted if exact else wanted in phrase
 
         def said():
             self._alive()
-            return [phrase for phrase in self.since(mark) if wanted in phrase.lower()]
+            return [phrase for phrase in self.since(mark) if matches(phrase)]
 
         def description():
             return "%s; Orca said since then: %r" % (what or "Orca to say '%s'" % text, self.since(mark))
@@ -195,6 +201,13 @@ def start_orca(log_dir):
     environment.update(
         XDG_DATA_HOME=data_home,
         JAW_ORCA_DEBUG_FILE=debug_path,
+        # Orca 46 gets the keys from `Atspi.Device`. In an X11 session libatspi (at-spi2-core 2.52) makes a device
+        # that reads them from the X server, and the key events of the wrapper do not matter. With
+        # ATSPI_USE_LEGACY_DEVICE it makes the legacy device, which gets the keys from the toolkit, as in a Wayland
+        # session without a keyboard monitor of the compositor. The key events of the wrapper are then the only
+        # keys that Orca knows, so the tests see a key that the wrapper did not send or sent twice. Orca 3.36 has
+        # no `Atspi.Device` and always gets the keys from the toolkit.
+        ATSPI_USE_LEGACY_DEVICE="1",
         # The phrases must be the English ones.
         LANG="C.UTF-8",
         LC_ALL="C.UTF-8",
