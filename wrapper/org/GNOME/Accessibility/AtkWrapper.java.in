@@ -69,6 +69,10 @@ public class AtkWrapper {
     // EDT.
     private static final Set<KeyEvent> sentKeyPresses = Collections.newSetFromMap(new WeakHashMap<>());
 
+    // The last key press that reached the native layer, until the typed character or the release of its key comes.
+    // The typed character of that press is not sent. Used only on the EDT.
+    private static WeakReference<KeyEvent> pressAwaitingTypedRef = null;
+
     // Whether an AtkWrapper registered the AWT listener, which sends the release of a reported press.
     private static volatile boolean keyListenerRegistered = false;
 
@@ -819,12 +823,6 @@ public class AtkWrapper {
                 }
             } else if (e instanceof KeyEvent keyEvent) {
                 sendKeyEvent(keyEvent);
-                // KEY_TYPED has no keycode (VK_UNDEFINED) and has no ATK/X11 equivalent.
-                // Dispatching it causes a duplicate ATK_KEY_EVENT_PRESS that triggers
-                // spurious Orca flat-review commands (see AtkKeyEvent: KEY_TYPED → PRESSED).
-                // if (keyEvent.getID() != KeyEvent.KEY_TYPED) {
-                //    nativeBridge.dispatchKeyEvent(new AtkKeyEvent(keyEvent));
-                // }
             }
         }
     };
@@ -989,6 +987,7 @@ public class AtkWrapper {
     static void forgetFocusHistory() {
         TextSnapshot.forget();
         sentKeyPresses.clear();
+        pressAwaitingTypedRef = null;
         oldSourceContextRef = null;
         savedSourceContextRef = null;
         oldPaneContextRef = null;
@@ -1228,26 +1227,55 @@ public class AtkWrapper {
     }
 
     /**
-     * Sends a key event of the AWT listener to the native layer: a key press that {@link #reportKeyEvent} did not
-     * send before, and every other key event.
+     * Sends a key event of the AWT listener to the native layer: a press that {@link #reportKeyEvent} did not send
+     * before, a release, and a typed character whose press did not reach the native layer.
+     *
+     * <p>ATK has only a press and a release, and a typed character goes as a second press. The typed character of
+     * a press that was sent is therefore not sent. The typed character of BackSpace has the key value 8 and not
+     * the one of the key BackSpace: it reached the assistive technology before the text change, and Orca then did
+     * not take the key BackSpace for the cause of the deletion and did not speak the removed character. The typed
+     * character of a letter was a second press of the same key, and Orca spoke the letter twice.
+     *
+     * <p>A typed character whose press did not reach the native layer is still sent: the application consumed
+     * the press and did not report it, or an input method made the character. It is the only key event of that
+     * character for the assistive technology.
      */
     static void sendKeyEvent(KeyEvent e) {
-        if (e.getID() == KeyEvent.KEY_PRESSED) {
-            if (!sentKeyPresses.contains(e)) {
-                sendKeyPress(e);
-            }
-            return;
+        switch (e.getID()) {
+            case KeyEvent.KEY_PRESSED:
+                if (sentKeyPresses.contains(e)) {
+                    // The typed character of a reported press follows the press here. The application can report
+                    // the next presses before, while DefaultKeyboardFocusManager holds the keys of a focus
+                    // transfer, so the last sent press can be another one.
+                    pressAwaitingTypedRef = new WeakReference<>(e);
+                } else {
+                    sendKeyPress(e);
+                }
+                break;
+            case KeyEvent.KEY_TYPED:
+                KeyEvent press = dereference(pressAwaitingTypedRef);
+                pressAwaitingTypedRef = null;
+                if (press == null || press.getKeyChar() != e.getKeyChar()) {
+                    nativeBridge.dispatchKeyEvent(new AtkKeyEvent(e));
+                }
+                break;
+            default:
+                KeyEvent pressOfKey = dereference(pressAwaitingTypedRef);
+                if (pressOfKey != null && pressOfKey.getKeyCode() == e.getKeyCode()) {
+                    pressAwaitingTypedRef = null;
+                }
+                nativeBridge.dispatchKeyEvent(new AtkKeyEvent(e));
+                break;
         }
-
-        nativeBridge.dispatchKeyEvent(new AtkKeyEvent(e));
     }
 
     /**
-     * Sends a key press to the native layer and remembers it, so that the other path of key events does not send
-     * it again.
+     * Sends a key press to the native layer and remembers it: the other path of key events does not send it
+     * again, and its typed character is not sent.
      */
     private static void sendKeyPress(KeyEvent e) {
         sentKeyPresses.add(e);
+        pressAwaitingTypedRef = new WeakReference<>(e);
         nativeBridge.dispatchKeyEvent(new AtkKeyEvent(e));
     }
 
