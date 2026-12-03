@@ -60,6 +60,27 @@ public class AtkWrapper {
     // dispatchFocusEvent clears the reference when the focus moves to a different component.
     private static AccessibleContext lastActiveDescendant = null;
 
+    // The name that lastActiveDescendant had when it was reported. A child of a JList is bound to its index, so
+    // its name changes when the model puts another element there.
+    private static String lastActiveDescendantName = null;
+
+    // Whether the user pressed a key after the last change of the focus, after the last presentation of the
+    // content of a list and after the last change of the selection of a focused list. A list is presented again
+    // only after a key, not when it fills itself. Used only on the EDT.
+    private static boolean keyPressAwaitingListPresentation = false;
+
+    // The list whose new presentation is posted to the EDT and did not run yet. Used only on the EDT.
+    private static AccessibleContext listAwaitingPresentation = null;
+
+    // The number of changes of the visible data of a focused list in the current event that no change of the
+    // selection followed. A JList reports a change of its model and a change of its selection with the same
+    // property, and only a change of the selection reports the selection after it. Used only on the EDT.
+    private static int listModelChangeCount = 0;
+
+    // Whether the presentation that waits comes only from a change of the visible data in the current event.
+    // A change of the selection that follows in this event cancels it. Used only on the EDT.
+    private static boolean listPresentationAwaitsSelection = false;
+
     // The active window whose state ACTIVE was reported to ATK last. Used only on the EDT.
     private static WeakReference<Accessible> reportedActiveWindowRef = null;
 
@@ -196,11 +217,182 @@ public class AtkWrapper {
             return;
         }
 
+        String childName = childContext.getAccessibleName();
+        AccessibleContext reported = lastActiveDescendant;
+        if (reported != null && isSameChildWithNewName(reported, childContext, childName)
+                && isFocusedList(sourceContext)) {
+            lastActiveDescendantName = childName;
+            scheduleListPresentation(sourceContext);
+            return;
+        }
+
         AtkWrapperDisposer.getInstance().addRecord(sourceContext);
         AtkWrapperDisposer.getInstance().addRecord(childContext);
         lastActiveDescendant = childContext;
+        lastActiveDescendantName = childName;
+
+        if (listAwaitingPresentation == sourceContext) {
+            // The presentation of the list that waits for the end of this event says the selected item.
+            return;
+        }
 
         nativeBridge.emitSignal(sourceContext, AtkSignal.OBJECT_ACTIVE_DESCENDANT_CHANGED, new Object[] { childContext });
+    }
+
+    /**
+     * Returns true if {@code child} is the child that {@code reported} already stands for, and the name of this
+     * child changed after the report.
+     *
+     * <p>A child of a JList is bound to its index and takes its name from the model. When the model puts another
+     * element at the index of the active descendant, the object that Orca has in focus and a new object of this
+     * index have the same name and the same parent. Orca then takes them for one object and presents nothing.
+     * The caller presents the list again, see {@link #presentList}.
+     */
+    private static boolean isSameChildWithNewName(AccessibleContext reported, AccessibleContext child, String childName) {
+        if (reported == child || Objects.equals(lastActiveDescendantName, childName)) {
+            return false;
+        }
+        return reported.getAccessibleParent() == child.getAccessibleParent()
+                && reported.getAccessibleIndexInParent() == child.getAccessibleIndexInParent()
+                && reported.getAccessibleRole() == child.getAccessibleRole()
+                && Objects.equals(reported.getAccessibleName(), childName);
+    }
+
+    /**
+     * Presents a list that holds the focus again when its model changed after a key of the user, also when the
+     * new content is the same as the old one.
+     *
+     * <p>A list that narrows while the user types, such as a completion list, sends only
+     * {@code visible-data-changed}, which Orca does not present. Orca says the number of items of a list only
+     * when the list gets the focus, so the user does not know what the list has after a key.
+     *
+     * <p>A JList reports a change of its selection with the same property. The caller reports that change to
+     * {@link #cancelListPresentationOfSelectionChange} directly after this call.
+     */
+    private static void presentListAfterContentChange(AccessibleContext listContext) {
+        if (!isFocusedList(listContext)) {
+            return;
+        }
+
+        if (listModelChangeCount++ == 0) {
+            // At the end of the event, a change that no change of the selection followed is a change of the model.
+            javax.swing.SwingUtilities.invokeLater(() -> {
+                listModelChangeCount = 0;
+                listPresentationAwaitsSelection = false;
+            });
+        }
+        if (!keyPressAwaitingListPresentation) {
+            return;
+        }
+
+        keyPressAwaitingListPresentation = false;
+        boolean alreadyWaits = listAwaitingPresentation == listContext;
+        scheduleListPresentation(listContext);
+        listPresentationAwaitsSelection = !alreadyWaits;
+    }
+
+    /**
+     * Cancels the presentation that {@link #presentListAfterContentChange} started for a change of the visible
+     * data that was a change of the selection. The assistive technology presents the selected item of a list
+     * itself, and a list that presents itself for each arrow key says its number of items again and again.
+     *
+     * <p>The change of the selection is the answer to the key, and the key is used up. A list can make its model
+     * again directly after it moved the selection for an arrow key, in the same event, and a list fills itself
+     * after a key while the application looks for items: neither of them is a new answer to the key. A key that
+     * moves the selection and only then changes the model, in a later event, gives no presentation either; the
+     * assistive technology still presents the new selected item.
+     */
+    private static void cancelListPresentationOfSelectionChange(AccessibleContext listContext) {
+        if (!isFocusedList(listContext) || listModelChangeCount == 0) {
+            return;
+        }
+
+        listModelChangeCount--;
+        if (listModelChangeCount == 0 && listPresentationAwaitsSelection && listAwaitingPresentation == listContext) {
+            cancelListPresentation();
+        }
+    }
+
+    /**
+     * Posts {@link #presentList} to the EDT, once for the changes of one event.
+     *
+     * <p>The presentation waits for the end of the current event, and for nothing else. An application changes
+     * its model and then selects a row of the new content. A report of that row which comes after the events of
+     * the presentation makes Orca drop them, because the report is newer and has the same type and source.
+     * While the presentation waits, the wrapper does not send such a report.
+     */
+    private static void scheduleListPresentation(AccessibleContext listContext) {
+        listPresentationAwaitsSelection = false;
+        boolean posted = listAwaitingPresentation != null;
+        listAwaitingPresentation = listContext;
+        if (posted) {
+            return;
+        }
+
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            AccessibleContext waitingList = listAwaitingPresentation;
+            listAwaitingPresentation = null;
+            if (waitingList != null) {
+                presentList(waitingList);
+            }
+        });
+    }
+
+    private static void cancelListPresentation() {
+        listAwaitingPresentation = null;
+        listPresentationAwaitsSelection = false;
+    }
+
+    /**
+     * Makes the assistive technology present a focused list again: its selected item and the number of its
+     * items, in the words of the assistive technology.
+     *
+     * <p>Orca says the number of items of a list when its focus comes to the list or into the list from the
+     * outside. A new object of the selected row is the old object for Orca, see
+     * {@link #isSameChildWithNewName}, so a report of that row changes nothing. The wrapper therefore sends two
+     * events. The first one is the focus of the list: Orca puts its focus on the selected item. After an earlier
+     * presentation its focus is on the list, and an event that leaves the focus where it is has no effect. The
+     * second event reports the list itself as its active descendant: Orca puts its focus on the list and says
+     * the selected item and the number of items. The two events have different types, because Orca drops an
+     * event when a newer event of the same type and the same source waits in its queue.
+     *
+     * <p>The events interrupt the speech of Orca, so the echo of the key that changed the list can be cut. The
+     * list and its selected item are what the user must hear after each key.
+     */
+    private static void presentList(AccessibleContext listContext) {
+        if (!isFocusedList(listContext)) {
+            return;
+        }
+
+        AtkWrapperDisposer.getInstance().addRecord(listContext);
+        nativeBridge.focusNotify(listContext);
+        nativeBridge.emitSignal(listContext, AtkSignal.OBJECT_ACTIVE_DESCENDANT_CHANGED, new Object[] { listContext });
+    }
+
+    private static boolean isFocusedList(AccessibleContext context) {
+        if (context.getAccessibleRole() != AccessibleRole.LIST) {
+            return false;
+        }
+        AccessibleStateSet states = context.getAccessibleStateSet();
+        return states != null && states.contains(AccessibleState.FOCUSED);
+    }
+
+    /** Remembers that the user pressed a key, for {@link #presentListAfterContentChange}. */
+    private static void noteKeyPress(KeyEvent e) {
+        if (e == null || e.getID() != KeyEvent.KEY_PRESSED) {
+            return;
+        }
+        switch (e.getKeyCode()) {
+            case KeyEvent.VK_SHIFT:
+            case KeyEvent.VK_CONTROL:
+            case KeyEvent.VK_ALT:
+            case KeyEvent.VK_ALT_GRAPH:
+            case KeyEvent.VK_META:
+                // A modifier alone does not change a list.
+                break;
+            default:
+                keyPressAwaitingListPresentation = true;
+        }
     }
 
     static final PropertyChangeListener propertyChangeListener = new PropertyChangeListener() {
@@ -361,6 +553,7 @@ public class AtkWrapper {
 
                 emitActiveDescendantChanged(ac, child_ac);
             } else if (propertyName.equals(AccessibleContext.ACCESSIBLE_SELECTION_PROPERTY)) {
+                cancelListPresentationOfSelectionChange(ac);
                 boolean isTextEvent = false;
                 AccessibleRole role = ac.getAccessibleRole();
                 if ((role == AccessibleRole.TEXT) ||
@@ -412,6 +605,7 @@ public class AtkWrapper {
 
             } else if (propertyName.equals(AccessibleContext.ACCESSIBLE_VISIBLE_DATA_PROPERTY)) {
                 nativeBridge.emitSignal(ac, AtkSignal.OBJECT_VISIBLE_DATA_CHANGED, null);
+                presentListAfterContentChange(ac);
             } else if (propertyName.equals(AccessibleContext.ACCESSIBLE_ACTION_PROPERTY)) {
                 Object[] args = new Object[2];
                 args[0] = oldValue;
@@ -992,6 +1186,10 @@ public class AtkWrapper {
         savedSourceContextRef = null;
         oldPaneContextRef = null;
         lastActiveDescendant = null;
+        lastActiveDescendantName = null;
+        keyPressAwaitingListPresentation = false;
+        cancelListPresentation();
+        listModelChangeCount = 0;
         reportedActiveWindowRef = null;
     }
 
@@ -1079,6 +1277,9 @@ public class AtkWrapper {
 
             oldSourceContextRef = referenceOf(eventSourceContext);
             lastActiveDescendant = null;
+            lastActiveDescendantName = null;
+            keyPressAwaitingListPresentation = false;
+            cancelListPresentation();
             AccessibleRole role = eventSourceContext.getAccessibleRole();
             if (role == AccessibleRole.PAGE_TAB_LIST) {
                 AccessibleSelection accSelection = eventSourceContext.getAccessibleSelection();
@@ -1219,6 +1420,7 @@ public class AtkWrapper {
      * because they run without the native library.
      */
     static void sendReportedKeyEvent(KeyEvent e) {
+        noteKeyPress(e);
         if (e == null || e.getID() != KeyEvent.KEY_PRESSED || sentKeyPresses.contains(e)) {
             return;
         }
@@ -1241,6 +1443,7 @@ public class AtkWrapper {
      * character for the assistive technology.
      */
     static void sendKeyEvent(KeyEvent e) {
+        noteKeyPress(e);
         switch (e.getID()) {
             case KeyEvent.KEY_PRESSED:
                 if (sentKeyPresses.contains(e)) {
