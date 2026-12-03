@@ -63,6 +63,15 @@ public class AtkWrapper {
     // The active window whose state ACTIVE was reported to ATK last. Used only on the EDT.
     private static WeakReference<Accessible> reportedActiveWindowRef = null;
 
+    // The key presses that reached the native layer, through reportKeyEvent or the AWT listener, by identity.
+    // The other path can get the same event later and must not send it again. KeyEvent does not override equals,
+    // so the WeakHashMap compares by identity, and an event leaves the set when it is collected. Used only on the
+    // EDT.
+    private static final Set<KeyEvent> sentKeyPresses = Collections.newSetFromMap(new WeakHashMap<>());
+
+    // Whether an AtkWrapper registered the AWT listener, which sends the release of a reported press.
+    private static volatile boolean keyListenerRegistered = false;
+
     /**
      * JTree makes a new AccessibleContext for a node each time it sends an event.
      * Returns true if the two contexts are the same visible node.
@@ -809,7 +818,7 @@ public class AtkWrapper {
                         break;
                 }
             } else if (e instanceof KeyEvent keyEvent) {
-                nativeBridge.dispatchKeyEvent(new AtkKeyEvent(keyEvent));
+                sendKeyEvent(keyEvent);
                 // KEY_TYPED has no keycode (VK_UNDEFINED) and has no ATK/X11 equivalent.
                 // Dispatching it causes a duplicate ATK_KEY_EVENT_PRESS that triggers
                 // spurious Orca flat-review commands (see AtkKeyEvent: KEY_TYPED → PRESSED).
@@ -876,6 +885,7 @@ public class AtkWrapper {
                         AWTEvent.FOCUS_EVENT_MASK |
                         AWTEvent.CONTAINER_EVENT_MASK |
                         AWTEvent.KEY_EVENT_MASK);
+        keyListenerRegistered = true;
 
         AtkUtil.invokeInSwing(() ->
                 MenuSelectionManager.defaultManager().addChangeListener(menuSelectionListener));
@@ -973,10 +983,12 @@ public class AtkWrapper {
 
     /**
      * Forgets every focused context remembered by {@link #dispatchFocusEvent}, the last reported active
-     * descendant and the last reported active window. Unit tests call it between tests.
+     * descendant, the last reported active window and the last reported key press. Unit tests call it between
+     * tests.
      */
     static void forgetFocusHistory() {
         TextSnapshot.forget();
+        sentKeyPresses.clear();
         oldSourceContextRef = null;
         savedSourceContextRef = null;
         oldPaneContextRef = null;
@@ -1178,6 +1190,65 @@ public class AtkWrapper {
 
         AtkWrapperDisposer.getInstance().addRecord(ac);
         return nativeBridge.emitAnnouncement(ac, message, assertive);
+    }
+
+    /**
+     * Sends a key press to the assistive technology before the application handles it.
+     *
+     * <p>The wrapper gets key events from an AWT event listener. AWT does not call that listener for an event that
+     * the application consumed before the event reached its component. An application that handles shortcuts in
+     * its event queue calls this method first, on the event dispatch thread. The assistive technology then knows
+     * the key before the changes that the key causes.
+     *
+     * <p>The method sends only an event with the id {@link KeyEvent#KEY_PRESSED}, and only once: the AWT listener
+     * does not send a reported event again, and a report of an event that the listener sent sends nothing. The
+     * release of the key takes the path of the listener. The method sends nothing while no {@code AtkWrapper}
+     * registered that listener, for example when the application loaded this class but the wrapper is not its
+     * assistive technology: the assistive technology would get a press without a release.
+     *
+     * @param e the key event that the application is about to handle
+     */
+    public static void reportKeyEvent(KeyEvent e) {
+        if (!accessibilityEnabled || !keyListenerRegistered) {
+            return;
+        }
+        AtkUtil.invokeInSwing(() -> sendReportedKeyEvent(e));
+    }
+
+    /**
+     * Does what {@link #reportKeyEvent} does, without the check that accessibility is active. Unit tests call it,
+     * because they run without the native library.
+     */
+    static void sendReportedKeyEvent(KeyEvent e) {
+        if (e == null || e.getID() != KeyEvent.KEY_PRESSED || sentKeyPresses.contains(e)) {
+            return;
+        }
+
+        sendKeyPress(e);
+    }
+
+    /**
+     * Sends a key event of the AWT listener to the native layer: a key press that {@link #reportKeyEvent} did not
+     * send before, and every other key event.
+     */
+    static void sendKeyEvent(KeyEvent e) {
+        if (e.getID() == KeyEvent.KEY_PRESSED) {
+            if (!sentKeyPresses.contains(e)) {
+                sendKeyPress(e);
+            }
+            return;
+        }
+
+        nativeBridge.dispatchKeyEvent(new AtkKeyEvent(e));
+    }
+
+    /**
+     * Sends a key press to the native layer and remembers it, so that the other path of key events does not send
+     * it again.
+     */
+    private static void sendKeyPress(KeyEvent e) {
+        sentKeyPresses.add(e);
+        nativeBridge.dispatchKeyEvent(new AtkKeyEvent(e));
     }
 
     /**
