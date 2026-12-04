@@ -54,24 +54,105 @@ static jfieldID wrapper_accessibility_enabled = NULL;
  */
 #define TEST_LOCAL_FRAME_SIZE 512
 
-/* The messages of -Xcheck:jni that the JVM printed so far. */
+/*
+ * The messages of -Xcheck:jni that the JVM printed so far, in two counts: those
+ * of the native code of the JDK, and all others, which come from the wrapper.
+ * The JVM prints from any thread, so jvm_output_lock guards them and the state
+ * of the parser below.
+ */
+static GMutex jvm_output_lock;
 static gint jni_check_messages = 0;
+static gint jdk_jni_check_messages = 0;
+/* The text of the line that the JVM has not finished yet. */
+static GString *jvm_output_line = NULL;
+/* A message was printed, and the first line of its stack has not come yet. */
+static gboolean jni_check_message_pending = FALSE;
 /*
  * Whether a message of -Xcheck:jni fails the test; JAW_TEST_JNI_WARNINGS=report
  * only reports it.
  */
 static gboolean jni_check_fails_test = FALSE;
 
-static gboolean is_jni_check_message(const char *text) {
-    return strstr(text, "WARNING in native method") != NULL ||
-           strstr(text, "WARNING: JNI local refs") != NULL ||
-           strstr(text, "FATAL ERROR in native method") != NULL;
+static gboolean is_jni_check_message(const char *line) {
+    return strstr(line, "WARNING in native method") != NULL ||
+           strstr(line, "WARNING: JNI local refs") != NULL ||
+           strstr(line, "FATAL ERROR in native method") != NULL;
+}
+
+/*
+ * Whether a line is a stack frame of a native method of a JDK module: its
+ * location is "(<module>@<version>/Native Method)" or "(<module>/Native
+ * Method)", and the module starts with "java." or "jdk.". Below a message, the
+ * JVM prints the Java stack of the thread, and its first frame is the native
+ * method whose native code made the JNI call. The native methods of the wrapper
+ * are in the unnamed module and print as "(Native Method)"; a thread that
+ * native code attached, such as the thread of the tests or the GLib thread, has
+ * no Java frame at all.
+ */
+static gboolean is_jdk_native_frame(const char *line) {
+    const char *frame = line + strspn(line, " \t");
+    if (!g_str_has_prefix(frame, "at ")) {
+        return FALSE;
+    }
+    const char *native = strstr(frame, "/Native Method)");
+    if (native == NULL) {
+        return FALSE;
+    }
+    const char *module = native;
+    while (module > frame && *(module - 1) != '(') {
+        module--;
+    }
+    return g_str_has_prefix(module, "java.") ||
+           g_str_has_prefix(module, "jdk.");
+}
+
+/* Counts a message whose stack did not show that the JDK made the call. */
+static void count_pending_message_locked(void) {
+    if (jni_check_message_pending) {
+        jni_check_messages++;
+        jni_check_message_pending = FALSE;
+    }
+}
+
+static void process_jvm_output_line_locked(const char *line) {
+    if (is_jni_check_message(line)) {
+        count_pending_message_locked();
+        if (strstr(line, "FATAL ERROR in native method") != NULL) {
+            /* The JVM aborts after it; no stack decides about it. */
+            jni_check_messages++;
+        } else {
+            jni_check_message_pending = TRUE;
+        }
+        return;
+    }
+    if (jni_check_message_pending) {
+        jni_check_message_pending = FALSE;
+        if (is_jdk_native_frame(line)) {
+            jdk_jni_check_messages++;
+        } else {
+            jni_check_messages++;
+        }
+    }
+}
+
+/*
+ * The counts of the messages so far. A pending message is not counted yet: its
+ * stack follows at once on the thread that printed it, so it is counted with
+ * the next line, whichever test runs then.
+ */
+static void get_jni_check_messages(gint *messages, gint *jdk_messages) {
+    g_mutex_lock(&jvm_output_lock);
+    *messages = jni_check_messages;
+    *jdk_messages = jdk_jni_check_messages;
+    g_mutex_unlock(&jvm_output_lock);
 }
 
 /*
  * The JVM prints through this function, see the "vfprintf" option of the JNI
- * Invocation API. It counts the messages of -Xcheck:jni and passes the text on
- * to stderr: stdout carries the TAP stream of the test program.
+ * Invocation API. It passes the text on to stderr, as stdout carries the TAP
+ * stream of the test program, and counts the messages of -Xcheck:jni. A message
+ * is decided by the next line, the first line of its stack, so the text is
+ * split into lines: the JVM can print one line in several calls.
  */
 static jint JNICALL jvm_vfprintf(FILE *stream, const char *format,
                                  va_list args) {
@@ -80,9 +161,21 @@ static jint JNICALL jvm_vfprintf(FILE *stream, const char *format,
     if (text == NULL) {
         return 0;
     }
-    if (is_jni_check_message(text)) {
-        g_atomic_int_inc(&jni_check_messages);
+
+    g_mutex_lock(&jvm_output_lock);
+    if (jvm_output_line == NULL) {
+        jvm_output_line = g_string_new(NULL);
     }
+    g_string_append(jvm_output_line, text);
+    gchar *end;
+    while ((end = strchr(jvm_output_line->str, '\n')) != NULL) {
+        *end = '\0';
+        process_jvm_output_line_locked(jvm_output_line->str);
+        g_string_erase(jvm_output_line, 0,
+                       (gssize)(end - jvm_output_line->str) + 1);
+    }
+    g_mutex_unlock(&jvm_output_lock);
+
     int written = fputs(text, stderr) < 0 ? -1 : (int)strlen(text);
     fflush(stderr);
     g_free(text);
@@ -247,14 +340,29 @@ static void run_test_case(gconstpointer data) {
     if ((*test_env)->PushLocalFrame(test_env, TEST_LOCAL_FRAME_SIZE) < 0) {
         g_error("PushLocalFrame failed");
     }
-    gint messages_before = g_atomic_int_get(&jni_check_messages);
+    gint messages_before;
+    gint jdk_messages_before;
+    get_jni_check_messages(&messages_before, &jdk_messages_before);
 
     reset_wrapper_state();
     test_case->function();
 
     (*test_env)->PopLocalFrame(test_env, NULL);
 
-    gint messages = g_atomic_int_get(&jni_check_messages) - messages_before;
+    gint messages;
+    gint jdk_messages;
+    get_jni_check_messages(&messages, &jdk_messages);
+    messages -= messages_before;
+    jdk_messages -= jdk_messages_before;
+    if (jdk_messages > 0) {
+        /*
+         * The native code of the JDK broke the rules of JNI itself. It is not
+         * the code under test.
+         */
+        g_test_message("-Xcheck:jni printed %d message(s) of the native code "
+                       "of the JDK during this test; they do not fail it",
+                       jdk_messages);
+    }
     if (messages > 0) {
         g_test_message("-Xcheck:jni printed %d message(s) during this test, "
                        "see the output of the test program",
@@ -275,9 +383,16 @@ void jaw_test_add(const char *path, JawTestFunc function) {
 int jaw_test_run(void) {
     int status = g_test_run();
 
-    g_printerr("-Xcheck:jni printed %d message(s) in this run%s\n",
-               g_atomic_int_get(&jni_check_messages),
-               jni_check_fails_test ? "" : " (report only)");
+    g_mutex_lock(&jvm_output_lock);
+    count_pending_message_locked();
+    g_mutex_unlock(&jvm_output_lock);
+    gint messages;
+    gint jdk_messages;
+    get_jni_check_messages(&messages, &jdk_messages);
+    g_printerr("-Xcheck:jni printed %d message(s) in this run%s, and %d of the "
+               "native code of the JDK\n",
+               messages, jni_check_fails_test ? "" : " (report only)",
+               jdk_messages);
 
     fflush(stdout);
     fflush(stderr);

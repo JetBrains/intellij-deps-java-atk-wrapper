@@ -105,9 +105,9 @@ required.
 
 - `configure` searches for `libjvm.so` in `JAVA_HOME/lib/server`. `JVM_LIBDIR=<dir>` specifies another directory.
 - The test JVM always runs with `-Xcheck:jni`, so the tests also validate JNI usage in the native layer. A JNI check
-  message fails the test that triggered it and is written to the log of that test. With
-  `make check JAW_TEST_JNI_WARNINGS=report`, such a message is only reported, for example with a JDK whose own
-  native code prints these messages.
+  message fails the test that triggered it and is written to the log of that test. A message whose stack starts
+  in a native method of the JDK comes from the native code of the JDK; it is reported and does not fail the test. With `make check JAW_TEST_JNI_WARNINGS=report`, every message is only
+  reported.
 - `JAW_TEST_JVM_OPTIONS` passes additional options to the test JVM.
 
 #### Enabling and disabling the unit tests

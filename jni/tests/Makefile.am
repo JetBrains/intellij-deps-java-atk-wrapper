@@ -8,8 +8,9 @@
 # off.
 #
 # The test JVM always runs with -Xcheck:jni, and a message of the JNI checks fails the test that
-# caused it. JAW_TEST_JNI_WARNINGS=report, in the environment or on the make command line, only
-# reports the messages in the log, for example with a JDK whose own native code prints them.
+# caused it. A message of the native code of the JDK, whose stack starts in a native method of a
+# JDK module, is only reported, see jaw-test-jvm.c. JAW_TEST_JNI_WARNINGS=report, in the
+# environment or on the make command line, only reports every message in the log.
 #
 # configure --enable-sanitizers builds the library and the test programs with AddressSanitizer
 # and UndefinedBehaviorSanitizer. An error ends the test program, so its report is in the log of
