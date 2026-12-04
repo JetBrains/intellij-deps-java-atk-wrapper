@@ -73,6 +73,10 @@ public class AtkEditableText extends AtkText {
             if (charCount < 0) {
                 return null;
             }
+            // getTextRange of JTextComponent returns null for an empty range, and an empty text is still a text.
+            if (charCount == 0) {
+                return "";
+            }
             String text = accessibleEditableText.getTextRange(0, charCount);
             return text;
         } catch (Exception e) {
@@ -130,7 +134,7 @@ public class AtkEditableText extends AtkText {
             if (textContent == null) {
                 return;
             }
-            int utf16Index = AtkText.codePointIndexToUtf16Index(codePointIndex, textContent);
+            int utf16Index = AtkText.utf16PositionOf(codePointIndex, textContent);
             if (utf16Index == -1) {
                 return;
             }
@@ -249,7 +253,7 @@ public class AtkEditableText extends AtkText {
                 return;
             }
 
-            int utf16Offset = AtkText.codePointIndexToUtf16Index(codePointOffset, textContent);
+            int utf16Offset = AtkText.utf16PositionOf(codePointOffset, textContent);
             if (utf16Offset == -1) {
                 return;
             }
