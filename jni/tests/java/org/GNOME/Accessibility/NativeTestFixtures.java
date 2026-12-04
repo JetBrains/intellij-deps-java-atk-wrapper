@@ -18,18 +18,23 @@
 
 package org.GNOME.Accessibility;
 
+import java.awt.image.BufferedImage;
 import java.lang.reflect.InvocationTargetException;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleTable;
+import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JTable;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
@@ -58,6 +63,79 @@ final class NativeTestFixtures {
     }
 
 
+
+    /** A label with the text {@code text}. */
+    static AccessibleContext label(String text) throws Exception {
+        return onEdt(() -> new JLabel(text).getAccessibleContext());
+    }
+
+    /** A button "OK" whose accessible description is {@code description}. */
+    static AccessibleContext buttonWithDescription(String description) throws Exception {
+        return onEdt(() -> {
+            AccessibleContext context = new JButton("OK").getAccessibleContext();
+            context.setAccessibleDescription(description);
+            return context;
+        });
+    }
+
+    /** A button "OK" whose only action has the description {@code description}. */
+    static AccessibleContext buttonWithActionDescription(String description) throws Exception {
+        return onEdt(() -> new JButton("OK") {
+            @Override
+            public AccessibleContext getAccessibleContext() {
+                if (accessibleContext == null) {
+                    accessibleContext = new AccessibleJButton() {
+                        @Override
+                        public String getAccessibleActionDescription(int i) {
+                            return i == 0 ? description : null;
+                        }
+                    };
+                }
+                return accessibleContext;
+            }
+        }.getAccessibleContext());
+    }
+
+    /** A label with a 1×1 image icon whose description is {@code description}. */
+    static AccessibleContext labelWithImageDescription(String description) throws Exception {
+        return onEdt(() -> new JLabel(new ImageIcon(new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB), description))
+                .getAccessibleContext());
+    }
+
+    /**
+     * A table of one cell whose row 0 and column 0 have the accessible description {@code description}, through
+     * {@link AccessibleTable#setAccessibleRowDescription} and {@link AccessibleTable#setAccessibleColumnDescription},
+     * so that it does not depend on the header renderer.
+     */
+    static AccessibleContext tableWithDescriptions(String description) throws Exception {
+        return onEdt(() -> {
+            AccessibleContext context = new JTable(1, 1).getAccessibleContext();
+            AccessibleTable table = context.getAccessibleTable();
+            JLabel rowDescription = new JLabel();
+            rowDescription.getAccessibleContext().setAccessibleDescription(description);
+            table.setAccessibleRowDescription(0, rowDescription);
+            JLabel columnDescription = new JLabel();
+            columnDescription.getAccessibleContext().setAccessibleDescription(description);
+            table.setAccessibleColumnDescription(0, columnDescription);
+            return context;
+        });
+    }
+
+    /** An HTML editor pane whose only content is the link "Open" to {@code uri}. */
+    static AccessibleContext htmlLink(String uri) throws Exception {
+        return onEdt(() -> new JEditorPane("text/html", "<html><body><a href=\"" + uri + "\">Open</a></body></html>")
+                .getAccessibleContext());
+    }
+
+    /** The accessible name of {@code context}, read on the EDT after the changes that are queued there. */
+    static String accessibleName(AccessibleContext context) throws Exception {
+        return onEdt(context::getAccessibleName);
+    }
+
+    /** The accessible description of {@code context}, read on the EDT after the changes that are queued there. */
+    static String accessibleDescription(AccessibleContext context) throws Exception {
+        return onEdt(context::getAccessibleDescription);
+    }
 
     /** A combo box with the items "Left" and {@code selectedItem}, the second one selected, labeled by a label. */
     static AccessibleContext labeledComboBox(String label, String selectedItem) throws Exception {

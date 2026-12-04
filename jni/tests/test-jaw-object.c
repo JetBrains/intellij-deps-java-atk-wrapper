@@ -178,6 +178,209 @@ static void test_menu_item_parent_is_menu(void) {
     g_assert_cmpint(atk_object_get_role(parent), ==, ATK_ROLE_MENU);
 }
 
+/*
+ * "Open " and U+1F4C2, a character outside the Basic Multilingual Plane. In
+ * modified UTF-8, which GetStringUTFChars returns and NewStringUTF takes, the
+ * character is two encoded surrogates of three bytes each, which is not valid
+ * UTF-8.
+ */
+#define NON_BMP_TEXT "Open \xF0\x9F\x93\x82"
+
+#define CONTEXT_TO_STRING_FIXTURE                                              \
+    "(Ljavax/accessibility/AccessibleContext;)Ljava/lang/String;"
+
+/* Asserts that @utf8 is valid UTF-8 and the same text as NON_BMP_TEXT. */
+static void assert_non_bmp_text(const gchar *utf8) {
+    g_assert_nonnull(utf8);
+    g_assert_true(g_utf8_validate(utf8, -1, NULL));
+    g_assert_cmpstr(utf8, ==, NON_BMP_TEXT);
+}
+
+/* Asserts that the Java string @actual is the same text as NON_BMP_TEXT. */
+static void assert_java_non_bmp_text(jobject actual) {
+    g_assert_nonnull(actual);
+    JNIEnv *env = jaw_test_env();
+    jstring expected = jaw_test_string(NON_BMP_TEXT);
+    jclass string_class = (*env)->GetObjectClass(env, expected);
+    jmethodID equals = (*env)->GetMethodID(env, string_class, "equals",
+                                           "(Ljava/lang/Object;)Z");
+    g_assert_nonnull(equals);
+    /* -Xcheck:jni requires an exception check before the next JNI call. */
+    jboolean equal = (*env)->CallBooleanMethod(env, expected, equals, actual);
+    g_assert_false((*env)->ExceptionCheck(env));
+    g_assert_true(equal);
+}
+
+/*
+ * The name of an ATK object is valid UTF-8 and the same text as in Java, also
+ * with a character outside the Basic Multilingual Plane (IJPL-262655). The
+ * AT-SPI bridge sends the name over D-Bus, and libdbus aborts the process on a
+ * string that is not valid UTF-8. jaw_object_get_name used to return the
+ * modified UTF-8 of GetStringUTFChars, so an application aborted as soon as a
+ * client read such a name.
+ */
+static void test_name_with_non_bmp_character(void) {
+    jobject context = jaw_test_fixture("label", STRING_FIXTURE,
+                                       jaw_test_string(NON_BMP_TEXT));
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+
+    assert_non_bmp_text(atk_object_get_name(object));
+}
+
+/*
+ * The description of an ATK object is valid UTF-8 with a character outside the
+ * Basic Multilingual Plane (IJPL-262655). jaw_object_get_description had the
+ * same conversion as jaw_object_get_name, see
+ * test_name_with_non_bmp_character.
+ */
+static void test_description_with_non_bmp_character(void) {
+    jobject context = jaw_test_fixture("buttonWithDescription", STRING_FIXTURE,
+                                       jaw_test_string(NON_BMP_TEXT));
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+
+    assert_non_bmp_text(atk_object_get_description(object));
+}
+
+/*
+ * A name and a description that an AT-SPI client sets through ATK reach Java
+ * as the same text, also with a character outside the Basic Multilingual Plane
+ * (IJPL-262655). ATK passes UTF-8, and jaw_object_set_name and
+ * jaw_object_set_description used to give it to NewStringUTF, which takes
+ * modified UTF-8, where a four-byte sequence is not allowed.
+ */
+static void test_set_name_and_description_with_non_bmp_character(void) {
+    jobject context =
+        jaw_test_fixture("label", STRING_FIXTURE, jaw_test_string("Old"));
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+
+    atk_object_set_name(object, NON_BMP_TEXT);
+    atk_object_set_description(object, NON_BMP_TEXT);
+
+    assert_java_non_bmp_text(jaw_test_fixture(
+        "accessibleName", CONTEXT_TO_STRING_FIXTURE, context));
+    assert_java_non_bmp_text(jaw_test_fixture(
+        "accessibleDescription", CONTEXT_TO_STRING_FIXTURE, context));
+}
+
+/*
+ * A name or a description that is not valid UTF-8 changes nothing: Java keeps
+ * the name and the description it has (IJPL-262655). Such a string has no Java
+ * form, and jaw_object_set_name and jaw_object_set_description must not pass
+ * the null of the failed conversion on: a null name removes the name in Java.
+ */
+static void test_set_name_and_description_that_are_not_utf8(void) {
+    jobject context =
+        jaw_test_fixture("label", STRING_FIXTURE, jaw_test_string("Old"));
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+    atk_object_set_name(object, NON_BMP_TEXT);
+    atk_object_set_description(object, NON_BMP_TEXT);
+
+    /* 0xFF is not a byte of UTF-8. */
+    atk_object_set_name(object, "Open \xFF");
+    atk_object_set_description(object, "Open \xFF");
+
+    assert_java_non_bmp_text(jaw_test_fixture(
+        "accessibleName", CONTEXT_TO_STRING_FIXTURE, context));
+    assert_java_non_bmp_text(jaw_test_fixture(
+        "accessibleDescription", CONTEXT_TO_STRING_FIXTURE, context));
+}
+
+/*
+ * The description and the localized name of an action are valid UTF-8 with a
+ * character outside the Basic Multilingual Plane, and a description set through
+ * ATK comes back as the same text (IJPL-262655). The AT-SPI bridge sends both
+ * strings over D-Bus, like a name; the Java layer gives the localized name the
+ * description of the action. jaw_action_set_description used NewStringUTF, see
+ * test_set_name_and_description_with_non_bmp_character.
+ */
+static void test_action_with_non_bmp_character(void) {
+    jobject context =
+        jaw_test_fixture("buttonWithActionDescription", STRING_FIXTURE,
+                         jaw_test_string(NON_BMP_TEXT));
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+    g_assert_true(ATK_IS_ACTION(object));
+    AtkAction *action = ATK_ACTION(object);
+
+    assert_non_bmp_text(atk_action_get_description(action, 0));
+    assert_non_bmp_text(atk_action_get_localized_name(action, 0));
+
+    jobject other_context = jaw_test_fixture(
+        "button", STRING_FIXTURE, jaw_test_string("OK"));
+    AtkObject *other_object = jaw_test_atk_object(other_context);
+    g_assert_nonnull(other_object);
+    g_assert_true(ATK_IS_ACTION(other_object));
+    AtkAction *other_action = ATK_ACTION(other_object);
+
+    g_assert_true(atk_action_set_description(other_action, 0, NON_BMP_TEXT));
+    assert_non_bmp_text(atk_action_get_description(other_action, 0));
+}
+
+/*
+ * The description of an image is valid UTF-8 with a character outside the
+ * Basic Multilingual Plane (IJPL-262655). The AT-SPI bridge sends it over
+ * D-Bus, like a name; jaw_image_get_image_description had the same conversion
+ * as jaw_object_get_name.
+ */
+static void test_image_description_with_non_bmp_character(void) {
+    jobject context =
+        jaw_test_fixture("labelWithImageDescription", STRING_FIXTURE,
+                         jaw_test_string(NON_BMP_TEXT));
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+    g_assert_true(ATK_IS_IMAGE(object));
+
+    assert_non_bmp_text(atk_image_get_image_description(ATK_IMAGE(object)));
+}
+
+/*
+ * The row and the column descriptions of a table are valid UTF-8 with a
+ * character outside the Basic Multilingual Plane (IJPL-262655). The AT-SPI
+ * bridge sends them over D-Bus, like a name; jaw_table_get_row_description and
+ * jaw_table_get_column_description had the same conversion as
+ * jaw_object_get_name. Both write the same buffer, so each one is checked
+ * before the other one is read.
+ */
+static void test_table_descriptions_with_non_bmp_character(void) {
+    jobject context = jaw_test_fixture("tableWithDescriptions", STRING_FIXTURE,
+                                       jaw_test_string(NON_BMP_TEXT));
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+    g_assert_true(ATK_IS_TABLE(object));
+    AtkTable *table = ATK_TABLE(object);
+
+    assert_non_bmp_text(atk_table_get_row_description(table, 0));
+    assert_non_bmp_text(atk_table_get_column_description(table, 0));
+}
+
+/*
+ * The URI of a hyperlink is valid UTF-8 with a character outside the Basic
+ * Multilingual Plane (IJPL-262655). The AT-SPI bridge sends it over D-Bus, like
+ * a name; jaw_hyperlink_get_uri had the same conversion as jaw_object_get_name.
+ */
+static void test_hyperlink_uri_with_non_bmp_character(void) {
+    jobject context = jaw_test_fixture(
+        "htmlLink", STRING_FIXTURE,
+        jaw_test_string("https://example.com/" NON_BMP_TEXT));
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+    g_assert_true(ATK_IS_HYPERTEXT(object));
+
+    g_assert_cmpint(atk_hypertext_get_n_links(ATK_HYPERTEXT(object)), ==, 1);
+    AtkHyperlink *link = atk_hypertext_get_link(ATK_HYPERTEXT(object), 0);
+    g_assert_nonnull(link);
+
+    gchar *uri = atk_hyperlink_get_uri(link, 0);
+    g_assert_nonnull(uri);
+    g_assert_true(g_utf8_validate(uri, -1, NULL));
+    g_assert_cmpstr(uri, ==, "https://example.com/" NON_BMP_TEXT);
+    g_free(uri);
+}
+
 int main(int argc, char **argv) {
     jaw_test_init(&argc, &argv);
 
@@ -194,6 +397,22 @@ int main(int argc, char **argv) {
                  test_tree_node_is_focusable_tree_item);
     jaw_test_add("/jaw/object/menu-item-parent-is-menu",
                  test_menu_item_parent_is_menu);
+    jaw_test_add("/jaw/object/name-with-non-bmp-character",
+                 test_name_with_non_bmp_character);
+    jaw_test_add("/jaw/object/description-with-non-bmp-character",
+                 test_description_with_non_bmp_character);
+    jaw_test_add("/jaw/object/set-name-and-description-with-non-bmp-character",
+                 test_set_name_and_description_with_non_bmp_character);
+    jaw_test_add("/jaw/object/set-name-and-description-that-are-not-utf8",
+                 test_set_name_and_description_that_are_not_utf8);
+    jaw_test_add("/jaw/action/action-with-non-bmp-character",
+                 test_action_with_non_bmp_character);
+    jaw_test_add("/jaw/image/image-description-with-non-bmp-character",
+                 test_image_description_with_non_bmp_character);
+    jaw_test_add("/jaw/table/table-descriptions-with-non-bmp-character",
+                 test_table_descriptions_with_non_bmp_character);
+    jaw_test_add("/jaw/hyperlink/uri-with-non-bmp-character",
+                 test_hyperlink_uri_with_non_bmp_character);
 
     return jaw_test_run();
 }
