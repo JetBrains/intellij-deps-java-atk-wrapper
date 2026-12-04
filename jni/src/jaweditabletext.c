@@ -305,7 +305,21 @@ void jaw_editable_text_insert_text(AtkEditableText *text, const gchar *string,
         return;
     }
 
+    /*
+     * The Java layer inserts at the position clamped to the text, so the
+     * position after the insertion counts from the clamped one. Java inserts
+     * on the EDT later, so the count is read before the call. Without a count,
+     * which is -1 when the text cannot be read, the position goes to Java as
+     * it is: a clamp to an unknown length would move the insertion to the
+     * start of the text.
+     */
     gint new_position = *position;
+    if (ATK_IS_TEXT(text)) {
+        gint character_count = atk_text_get_character_count(ATK_TEXT(text));
+        if (character_count >= 0) {
+            new_position = CLAMP(new_position, 0, character_count);
+        }
+    }
 
     (*jniEnv)->CallVoidMethod(jniEnv, atk_editable_text,
                               cachedEditableTextInsertTextMethod, jstr,

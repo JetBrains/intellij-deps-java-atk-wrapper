@@ -103,6 +103,20 @@ public class AtkText {
     }
 
     /**
+     * Converts a code point offset of a position between characters, such as the caret or the place of an
+     * insertion, to a UTF-16 index, clamped to the text. Unlike {@link #codePointIndexToUtf16Index}, which is for
+     * an offset of a character, it accepts the offset 0 of an empty text.
+     *
+     * @param codePointOffset The code point offset of the position
+     * @param text            The full text string
+     * @return The corresponding UTF-16 index, or -1 if conversion fails
+     */
+    static int utf16PositionOf(int codePointOffset, String text) {
+        int[] utf16Range = codePointRangeToUtf16Range(text, codePointOffset, codePointOffset);
+        return utf16Range != null ? utf16Range[0] : -1;
+    }
+
+    /**
      * Converts a UTF-16 char index to a code point offset.
      *
      * @param utf16Index The UTF-16 char index
@@ -701,6 +715,11 @@ public class AtkText {
             int startUtf16Index = utf16range[0];
             int endUtf16Index = utf16range[1];
 
+            // An empty range is an empty string for ATK; getTextRange of JTextComponent returns null for it.
+            if (startUtf16Index == endUtf16Index) {
+                return "";
+            }
+
             if (accessibleText instanceof AccessibleExtendedText accessibleExtendedText) {
                 return accessibleExtendedText.getTextRange(startUtf16Index, endUtf16Index);
             }
@@ -1111,10 +1130,8 @@ public class AtkText {
         return AtkUtil.invokeInSwingAndWait(() -> {
             String textContent = extractText(accessibleText);
 
-            int codePointCount = textContent.codePointCount(0, textContent.length());
-            int caretCodePoint = clamp(codePointOffset, 0, codePointCount);
-
-            int caretUtf16Index = codePointIndexToUtf16Index(caretCodePoint, textContent);
+            // A position, not a character: the offset 0 of an empty text is valid.
+            int caretUtf16Index = utf16PositionOf(codePointOffset, textContent);
             if (caretUtf16Index == -1) {
                 return false;
             }
