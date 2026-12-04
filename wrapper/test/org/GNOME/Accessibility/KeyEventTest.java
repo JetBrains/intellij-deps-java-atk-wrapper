@@ -448,6 +448,73 @@ class KeyEventTest extends AtkTestBase {
                 keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_CONTEXT_MENU, KeyEvent.CHAR_UNDEFINED));
     }
 
+    /**
+     * Checks: the press of the key {@code VK_COLON} reaches the native layer with the keysym {@code colon}, 0x3a,
+     * its name as the string, and the hardware keycode 0.
+     * <p>
+     * Why (Swing, wrapper): AWT gives the key of the keysym {@code colon} the code {@code VK_COLON}
+     * ({@code sun/awt/X11/XKeysym.java}). {@code GNOMEKeyMapping} gave it {@code ColonSign}, 0x20a1, which is the
+     * currency sign "₡". {@code GNOMEKeyMapping} also sends the keysym of a key as its keycode, and 0x3a is in the
+     * range of the hardware keycodes of X11, where it is another key, so the keycode of this key must stay 0.
+     */
+    @Test
+    void colonKeyHasTheKeysymOfTheColon() throws Exception {
+        bridge.clear();
+        listenerGets(keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_COLON, ':'));
+
+        AtkKeyEvent sent = sentKeyEvent();
+        assertEquals(0x3a, field(sent, "keyval"));
+        assertEquals("colon", field(sent, "string"));
+        assertEquals(0, field(sent, "keycode"));
+    }
+
+    /**
+     * Checks: a character outside the BMP that comes as two typed events, one for each surrogate, reaches the
+     * native layer as one key press, sent with the second event: its key value is 0x01000000 plus its code point,
+     * and its string is the character.
+     * <p>
+     * Why (Swing, ATK, wrapper): {@code KeyEvent} has a {@code char}, and
+     * {@code InputMethodContext.dispatchCommittedText} sends the text that an input method commits to a component
+     * without input method support as one {@code KEY_TYPED} event for each {@code char}. The wrapper sent each
+     * surrogate as a key press of its own. A surrogate is not a character: its code is no keysym, and it has no
+     * UTF-8 form, so the native layer has no string for the event.
+     */
+    @Test
+    void characterOutsideTheBmpTypedAsTwoSurrogatesIsOneKeyPress() throws Exception {
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uD83D'));
+        assertEquals(0, bridge.calls("dispatchKeyEvent").size());
+
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uDE00'));
+
+        AtkKeyEvent sent = sentKeyEvent();
+        assertEquals(0x0101F600, field(sent, "keyval"));
+        assertEquals("\uD83D\uDE00", field(sent, "string"));
+    }
+
+    /**
+     * Checks: a surrogate without its other half is not sent: a low surrogate alone, a high surrogate before a
+     * typed letter, and a low surrogate that follows its high one only after another key. The letter and the other
+     * key are sent as they are.
+     * <p>
+     * Why (wrapper): half a character is no key press for an assistive technology, and the wrapper pairs a low
+     * surrogate only with the high surrogate of the event right before it. A high surrogate that it kept longer
+     * would join the low surrogate of another character.
+     */
+    @Test
+    void surrogateWithoutItsOtherHalfIsNotSent() throws Exception {
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uDE00'));
+        assertEquals(0, bridge.calls("dispatchKeyEvent").size());
+
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uD83D'));
+        assertKeysym('a', "a", keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, 'a'));
+
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uD83D'));
+        assertKeysym(0xFF51, "Left", keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_LEFT, KeyEvent.CHAR_UNDEFINED));
+        bridge.clear();
+        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uDE00'));
+        assertEquals(0, bridge.calls("dispatchKeyEvent").size());
+    }
+
     /** Passes {@code event} to the wrapper and checks the keysym and the string of the event that it sends. */
     private void assertKeysym(int keysym, String string, KeyEvent event) throws Exception {
         bridge.clear();
