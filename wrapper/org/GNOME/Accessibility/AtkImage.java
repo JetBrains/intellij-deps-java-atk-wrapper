@@ -43,8 +43,12 @@ import java.lang.ref.WeakReference;
  */
 public class AtkImage {
 
+    /*
+     * Only the context, not its icons: Swing builds a new AccessibleIcon[] on every getAccessibleIcon() of a label or
+     * a button, which nothing else holds, so a weak reference to the array is cleared at the next garbage
+     * collection. The upcalls ask the context for its icons instead.
+     */
     private final WeakReference<AccessibleContext> accessibleContextWeakRef;
-    private final WeakReference<AccessibleIcon[]> accessibleIcons;
 
     private AtkImage(AccessibleContext ac) {
         assert EventQueue.isDispatchThread();
@@ -59,7 +63,6 @@ public class AtkImage {
         }
 
         this.accessibleContextWeakRef = new WeakReference<AccessibleContext>(ac);
-        this.accessibleIcons = new WeakReference<AccessibleIcon[]>(icons);
     }
 
     // JNI upcalls section
@@ -106,14 +109,15 @@ public class AtkImage {
      * no description available or an error occurs
      */
     private String get_image_description() {
-        AccessibleIcon[] accessibleIcons = this.accessibleIcons.get();
-        if (accessibleIcons == null) {
+        AccessibleContext ac = accessibleContextWeakRef.get();
+        if (ac == null) {
             return null;
         }
 
         return AtkUtil.invokeInSwingAndWait(() -> {
+            AccessibleIcon[] accessibleIcons = ac.getAccessibleIcon();
             String description = null;
-            if (accessibleIcons.length > 0) {
+            if (accessibleIcons != null && accessibleIcons.length > 0) {
                 description = accessibleIcons[0].getAccessibleIconDescription();
             }
             return description;
@@ -138,9 +142,8 @@ public class AtkImage {
             return dimension;
         }
 
-        AccessibleIcon[] accessibleIcons = this.accessibleIcons.get();
-
         return AtkUtil.invokeInSwingAndWait(() -> {
+            AccessibleIcon[] accessibleIcons = ac.getAccessibleIcon();
             if (accessibleIcons != null && accessibleIcons.length > 0) {
                 dimension.height = accessibleIcons[0].getAccessibleIconHeight();
                 dimension.width = accessibleIcons[0].getAccessibleIconWidth();
