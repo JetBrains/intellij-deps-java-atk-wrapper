@@ -38,6 +38,7 @@ import javax.swing.MenuElement;
 import javax.swing.MenuSelectionManager;
 import javax.swing.Timer;
 import javax.swing.event.ChangeListener;
+import javax.swing.text.JTextComponent;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 
@@ -439,7 +440,8 @@ public class AtkWrapper {
 
             if (propertyName.equals(AccessibleContext.ACCESSIBLE_CARET_PROPERTY)) {
                 Object[] args = new Object[1];
-                args[0] = newValue;
+                // Swing gives the caret in chars, ATK counts characters.
+                args[0] = newValue instanceof Integer dot ? Integer.valueOf(characterOffset(ac, dot)) : newValue;
 
                 if (newValue instanceof AccessibleContext accessibleContext) {
                     AtkWrapperDisposer.getInstance().addRecord(accessibleContext);
@@ -464,8 +466,8 @@ public class AtkWrapper {
                 if (oldValue == null && newValue != null) {
                     if (newValue instanceof AccessibleTextSequence newSeq) { // insertion event according to the Swing documentation
                         Object[] args = new Object[3];
-                        args[0] = Integer.valueOf(newSeq.startIndex); // the position (character offset) of the insertion
-                        args[1] = Integer.valueOf(newSeq.endIndex - newSeq.startIndex); // the length (in characters) of text inserted
+                        args[0] = Integer.valueOf(characterOffset(ac, newSeq.startIndex)); // the position (character offset) of the insertion
+                        args[1] = Integer.valueOf(characterLength(newSeq)); // the length (in characters) of text inserted
                         args[2] = newSeq.text; // the new text inserted
 
                         /*
@@ -479,7 +481,8 @@ public class AtkWrapper {
                         // The snapshot of the old text gave the inserted or removed text.
                     } else if (newValue instanceof Integer) { // real insertion or deletion event that Swing components send
                         Object[] args = new Object[1];
-                        args[0] = newValue; // the position (character offset) of the insertion or deletion
+                        // the position (character offset) of the insertion or deletion; Swing gives it in chars
+                        args[0] = Integer.valueOf(characterOffset(ac, (Integer) newValue));
                         /*
                          * `text-changed` has 2 parameters:
                          * 1. arg1 - the position (character offset) of the insertion or deletion.
@@ -492,8 +495,8 @@ public class AtkWrapper {
                 } else if (oldValue != null && newValue == null) {
                     if (oldValue instanceof AccessibleTextSequence oldSeq) { // deletion event according to the Swing documentation
                         Object[] args = new Object[3];
-                        args[0] = Integer.valueOf(oldSeq.startIndex); // the position (character offset) of the removal
-                        args[1] = Integer.valueOf(oldSeq.endIndex - oldSeq.startIndex); // the length (in characters) of text removed
+                        args[0] = Integer.valueOf(characterOffset(ac, oldSeq.startIndex)); // the position (character offset) of the removal
+                        args[1] = Integer.valueOf(characterLength(oldSeq)); // the length (in characters) of text removed
                         args[2] = oldSeq.text; // the old text removed
 
                         /*
@@ -1545,6 +1548,104 @@ public class AtkWrapper {
     }
 
     /**
+     * Converts the Swing index {@code index} in the text of {@code ac}, which counts {@code char}s, to the offset
+     * that ATK expects, which counts characters: a character outside the BMP is two {@code char}s and one
+     * character. The {@code char}s before the index are read from the current text, so the index of a change
+     * converts the same way before and after the change. Returns {@code index} unchanged when the text before it
+     * cannot be read, as the wrapper sent it before, and counts an index past the end of the text as one
+     * character per {@code char} beyond the end.
+     * <p>
+     * An index beyond {@code TextSnapshot.MAX_LENGTH} is returned unchanged too: the conversion copies the text
+     * before the index on the EDT at every caret move. In such a text the offset of an event behind a character
+     * outside the BMP therefore differs from the offset that {@code AtkText} gives for the same place.
+     */
+    static int characterOffset(AccessibleContext ac, int index) {
+        if (index <= 0 || index > TextSnapshot.MAX_LENGTH || ac == null) {
+            return index;
+        }
+        AccessibleText accessibleText = textOf(ac);
+        if (accessibleText == null) {
+            return index;
+        }
+        int count;
+        String before;
+        try {
+            count = Math.min(index, accessibleText.getCharCount());
+            before = count > 0 ? textBefore(accessibleText, count) : "";
+        } catch (RuntimeException e) {
+            return index;
+        }
+        if (before == null || before.length() != count) {
+            return index;
+        }
+        return before.codePointCount(0, count) + (index - count);
+    }
+
+    /**
+     * The text of {@code ac} that the wrapper reads at an event, or null. The context of a Swing text component
+     * is its own {@code AccessibleText} and is used as it is, without a call of {@code getAccessibleText}: the
+     * context of an HTML editor pane answers every such call with a new object, which adds a caret listener and
+     * document listeners to the pane and never removes them, so a call at every event would pile them up.
+     */
+    static AccessibleText textOf(AccessibleContext ac) {
+        if (ac instanceof JTextComponent.AccessibleJTextComponent text) {
+            return text;
+        }
+        return ac.getAccessibleText();
+    }
+
+    /**
+     * Returns the length of {@code sequence} in characters, not in {@code char}s. The text of the sequence gives
+     * it; without a text that matches the indexes of the sequence, the length in {@code char}s.
+     */
+    private static int characterLength(AccessibleTextSequence sequence) {
+        int length = sequence.endIndex - sequence.startIndex;
+        String text = sequence.text;
+        if (text != null && text.length() == length) {
+            return text.codePointCount(0, length);
+        }
+        return length;
+    }
+
+    /**
+     * The most {@code char}s that {@link #textBefore} reads one by one with {@code getAtIndex}, for a text that is
+     * not an {@code AccessibleExtendedText} or an {@code AccessibleEditableText}. Each of them is a call on the EDT
+     * for every caret move, so a longer text before the index goes without conversion instead.
+     */
+    private static final int MAX_CHARS_READ_ONE_BY_ONE = 4096;
+
+    /**
+     * The first {@code count} {@code char}s of {@code accessibleText}, or null if they cannot be read, or if only
+     * {@code getAtIndex} can read them and they are more than {@link #MAX_CHARS_READ_ONE_BY_ONE}.
+     */
+    private static String textBefore(AccessibleText accessibleText, int count) {
+        if (accessibleText instanceof AccessibleExtendedText extendedText) {
+            String text = extendedText.getTextRange(0, count);
+            if (text != null) {
+                return text;
+            }
+        }
+        if (accessibleText instanceof AccessibleEditableText editableText) {
+            String text = editableText.getTextRange(0, count);
+            if (text != null) {
+                return text;
+            }
+        }
+        if (count > MAX_CHARS_READ_ONE_BY_ONE) {
+            return null;
+        }
+        StringBuilder text = new StringBuilder(count);
+        for (int i = 0; i < count; i++) {
+            String character = accessibleText.getAtIndex(AccessibleText.CHARACTER, i);
+            if (character == null) {
+                return null;
+            }
+            text.append(character);
+        }
+        return text.toString();
+    }
+
+    /**
      * Keeps the text of the last focused editable text component.
      *
      * <p>Swing reports a text change with the offset only, and it reports the change after the document changed.
@@ -1635,7 +1736,7 @@ public class AtkWrapper {
             if (ac == null) {
                 return null;
             }
-            AccessibleText accessibleText = ac.getAccessibleText();
+            AccessibleText accessibleText = textOf(ac);
             if (!(accessibleText instanceof AccessibleEditableText editableText)) {
                 return null;
             }
