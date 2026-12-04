@@ -123,7 +123,7 @@ public class AtkText {
      * @param text       The full text string
      * @return The corresponding code point offset
      */
-    private static int utf16IndexToCodePointIndex(int utf16Index, String text) {
+    static int utf16IndexToCodePointIndex(int utf16Index, String text) {
         if (text == null) {
             return 0;
         }
@@ -610,7 +610,7 @@ public class AtkText {
      * @param accessibleText the AccessibleText to extract text from
      * @return the full text content as a String (never null, but may be empty)
      */
-    private String extractText(AccessibleText accessibleText) {
+    static String extractText(AccessibleText accessibleText) {
         if (accessibleText == null) {
             return "";
         }
