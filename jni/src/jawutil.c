@@ -392,6 +392,10 @@ guint jaw_util_get_tflag_from_jobj(JNIEnv *jniEnv, jobject jObj) {
     guint result = (guint)(*jniEnv)->CallStaticIntMethod(
         jniEnv, cachedUtilAtkObjectClass, cachedUtilGetTflagFromObjMethod,
         jObj);
+    if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+        jaw_jni_clear_exception(jniEnv);
+        return 0;
+    }
 
     return result;
 }
@@ -484,6 +488,10 @@ static gboolean jaw_util_is_list_item(JNIEnv *jniEnv,
     jobject parent = (*jniEnv)->CallStaticObjectMethod(
         jniEnv, cachedUtilAtkObjectClass, cachedUtilGetAccessibleParentMethod,
         jAccessibleContext);
+    if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+        jaw_jni_clear_exception(jniEnv);
+        return FALSE;
+    }
     if (parent == NULL) {
         return FALSE;
     }
@@ -500,6 +508,11 @@ static gboolean jaw_util_is_list_item(JNIEnv *jniEnv,
     jobject parent_role = (*jniEnv)->CallStaticObjectMethod(
         jniEnv, cachedUtilAtkObjectClass, cachedUtilGetAccessibleRoleMethod,
         parent);
+    if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+        jaw_jni_clear_exception(jniEnv);
+        (*jniEnv)->DeleteLocalRef(jniEnv, parent);
+        return FALSE;
+    }
     gboolean result = ROLE_IS(jniEnv, parent_role, LIST);
     (*jniEnv)->DeleteLocalRef(jniEnv, parent_role);
     (*jniEnv)->DeleteLocalRef(jniEnv, parent);
@@ -518,6 +531,10 @@ static gboolean jaw_util_is_tree_item(JNIEnv *jniEnv,
         jobject parent = (*jniEnv)->CallStaticObjectMethod(
             jniEnv, cachedUtilAtkObjectClass,
             cachedUtilGetAccessibleParentMethod, current);
+        if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+            jaw_jni_clear_exception(jniEnv);
+            parent = NULL;
+        }
         if (parent == NULL) {
             if (current != jAccessibleContext)
                 (*jniEnv)->DeleteLocalRef(jniEnv, current);
@@ -540,6 +557,10 @@ static gboolean jaw_util_is_tree_item(JNIEnv *jniEnv,
         jobject parent_role = (*jniEnv)->CallStaticObjectMethod(
             jniEnv, cachedUtilAtkObjectClass, cachedUtilGetAccessibleRoleMethod,
             parent);
+        if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+            jaw_jni_clear_exception(jniEnv);
+            parent_role = NULL;
+        }
         if (parent_role == NULL) {
             (*jniEnv)->DeleteLocalRef(jniEnv, parent);
             if (current != jAccessibleContext) {
@@ -716,6 +737,10 @@ jaw_util_get_atk_role_from_AccessibleContext(jobject jAccessibleContext) {
         jobject jparent = (*jniEnv)->CallStaticObjectMethod(
             jniEnv, cachedUtilAtkObjectClass,
             cachedUtilGetAccessibleParentMethod, jAccessibleContext);
+        if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+            jaw_jni_clear_exception(jniEnv);
+            jparent = NULL;
+        }
         if (jparent == NULL) {
             g_debug("%s: Failed to get accessible parent using "
                     "get_accessible_parent",
@@ -725,6 +750,10 @@ jaw_util_get_atk_role_from_AccessibleContext(jobject jAccessibleContext) {
             jobject parent_role = (*jniEnv)->CallStaticObjectMethod(
                 jniEnv, cachedUtilAtkObjectClass,
                 cachedUtilGetAccessibleRoleMethod, jparent);
+            if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+                jaw_jni_clear_exception(jniEnv);
+                parent_role = NULL;
+            }
             if (parent_role == NULL) {
                 g_debug(
                     "%s: Failed to get parent role using get_accessible_role",
@@ -774,6 +803,10 @@ jaw_util_get_atk_role_from_AccessibleContext(jobject jAccessibleContext) {
         jobject jparent = (*jniEnv)->CallStaticObjectMethod(
             jniEnv, cachedUtilAtkObjectClass,
             cachedUtilGetAccessibleParentMethod, jAccessibleContext);
+        if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+            jaw_jni_clear_exception(jniEnv);
+            jparent = NULL;
+        }
         if (jparent == NULL) {
             result = ATK_ROLE_APPLICATION;
         } else {

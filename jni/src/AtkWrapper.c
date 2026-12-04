@@ -879,8 +879,13 @@ static gint get_int_value(JNIEnv *jniEnv, jobject o) {
         return 0;
     }
 
-    return (gint)(*jniEnv)->CallIntMethod(jniEnv, o,
-                                          cachedWrapperIntValueMethod);
+    gint value =
+        (gint)(*jniEnv)->CallIntMethod(jniEnv, o, cachedWrapperIntValueMethod);
+    if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+        jaw_jni_clear_exception(jniEnv);
+        return 0;
+    }
+    return value;
 }
 
 /**
@@ -926,6 +931,10 @@ static gchar *get_string_value(JNIEnv *jniEnv, jobject o) {
     }
 
     jstring jstr = (jstring)(*jniEnv)->CallObjectMethod(jniEnv, o, jmid);
+    if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+        jaw_jni_clear_exception(jniEnv);
+        jstr = NULL;
+    }
     if (!jstr) {
         g_debug("%s: CallObjectMethod failed", G_STRFUNC);
         (*jniEnv)->PopLocalFrame(jniEnv, NULL);

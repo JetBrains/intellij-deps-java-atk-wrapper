@@ -274,6 +274,10 @@ JawImpl *jaw_impl_find_instance(JNIEnv *jniEnv, jobject ac) {
     jlong reference = (*jniEnv)->CallStaticLongMethod(
         jniEnv, cachedImplAtkWrapperDisposerClass, cachedImplGetResourceMethod,
         ac);
+    if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+        jaw_jni_clear_exception(jniEnv);
+        return NULL;
+    }
 
     // If a valid reference exists, return the existing JawImpl instance
     if (reference != -1) {
@@ -605,6 +609,7 @@ static void jaw_impl_initialize(AtkObject *atk_obj, gpointer data) {
     (*jniEnv)->CallStaticVoidMethod(
         jniEnv, cachedImplAtkWrapperClass,
         cachedImplRegisterPropertyChangeListenerMethod, ac);
+    jaw_jni_clear_exception(jniEnv);
 
     (*jniEnv)->DeleteGlobalRef(jniEnv, ac);
     (*jniEnv)->PopLocalFrame(jniEnv, NULL);
