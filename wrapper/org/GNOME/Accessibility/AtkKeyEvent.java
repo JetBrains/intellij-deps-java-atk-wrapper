@@ -138,7 +138,7 @@ public class AtkKeyEvent {
                 tempKeyval = 0;
                 tempString = KeyEvent.getKeyText(e.getKeyCode());
             } else {
-                tempKeyval = keyChar;
+                tempKeyval = keysymOf(keyChar);
                 tempString = String.valueOf(keyChar);
             }
         }
@@ -158,6 +158,22 @@ public class AtkKeyEvent {
 
         keyval = tempKeyval;
         string = tempString;
+    }
+
+    /*
+     * The keysym of a typed character. A Latin-1 character is its own keysym. Any other character has the keysym
+     * that GDK gives it, see UnicodeKeysyms: its keysym from the time before Unicode, such as Cyrillic_zhe for "ж",
+     * or 0x01000000 plus its code point when it has none. The code point itself, which the wrapper used, names
+     * another symbol or none there. A surrogate is not a character and has no keysym.
+     */
+    private static int keysymOf(char keyChar) {
+        if (keyChar < 0x100) {
+            return keyChar;
+        }
+        if (Character.isSurrogate(keyChar)) {
+            return 0;
+        }
+        return UnicodeKeysyms.keysymOf(keyChar);
     }
 }
 
