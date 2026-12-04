@@ -28,7 +28,10 @@ import java.util.List;
 import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleEditableText;
 import javax.accessibility.AccessibleState;
+import javax.accessibility.AccessibleTextSequence;
+import javax.swing.JEditorPane;
 import javax.swing.JTextField;
+import javax.swing.text.AbstractDocument;
 import javax.swing.text.BadLocationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -370,5 +373,193 @@ class TextChangeTest extends AtkTestBase {
                 textSignals());
         assertTrue(textSignals().stream()
                 .noneMatch(call -> call.args().get(0).equals(AtkSignal.TEXT_PROPERTY_CHANGED)));
+    }
+
+    // IJPL-264051
+
+    private void setText(String text) throws Exception {
+        onEdt(() -> {
+            field.setText(text);
+            return null;
+        });
+    }
+
+    private void moveCaret(int index) throws Exception {
+        onEdt(() -> {
+            field.setCaretPosition(index);
+            return null;
+        });
+    }
+
+    private void fireTextSequence(AccessibleTextSequence inserted, AccessibleTextSequence removed) throws Exception {
+        onEdt(() -> {
+            fieldContext.firePropertyChange(AccessibleContext.ACCESSIBLE_TEXT_PROPERTY, removed, inserted);
+            return null;
+        });
+    }
+
+    /**
+     * Checks: the offset of {@code text_caret_moved} counts characters: in "A", emoji, "B" the caret behind the
+     * emoji is at the offset 2 and the caret at the end at the offset 3.
+     * <p>
+     * Why (Swing, ATK, wrapper): Swing reports the caret in {@code char}s, where the emoji outside the BMP takes
+     * two, and ATK counts characters. The wrapper sent the index of Swing as it was, so behind an emoji the event
+     * pointed one character further than {@code get_caret_offset}, and at the end of the text past its end.
+     */
+    @Test
+    void caretMovedCountsCharactersOutsideTheBmpAsOne() throws Exception {
+        setText("A😀B");
+        moveCaret(0);
+        bridge.clear();
+
+        moveCaret(3);
+        moveCaret(4);
+
+        assertEquals(List.of(
+                        RecordingNativeBridge.Call.of("emitSignal", fieldContext,
+                                AtkSignal.TEXT_CARET_MOVED, new Object[] {2}),
+                        RecordingNativeBridge.Call.of("emitSignal", fieldContext,
+                                AtkSignal.TEXT_CARET_MOVED, new Object[] {3})),
+                bridge.signals(AtkSignal.TEXT_CARET_MOVED));
+    }
+
+    /**
+     * Checks: in a text of the BMP only, the offset of {@code text_caret_moved} is the index of Swing.
+     * <p>
+     * Why (wrapper): a {@code char} is a character there, and the conversion must not move such a caret.
+     */
+    @Test
+    void caretMovedInTextOfTheBmpKeepsTheIndex() throws Exception {
+        moveCaret(0);
+        bridge.clear();
+
+        moveCaret(5);
+
+        assertEquals(List.of(
+                        RecordingNativeBridge.Call.of("emitSignal", fieldContext,
+                                AtkSignal.TEXT_CARET_MOVED, new Object[] {5})),
+                bridge.signals(AtkSignal.TEXT_CARET_MOVED));
+    }
+
+    /**
+     * Checks: without a snapshot, the offset of the old {@code text_changed} signal counts characters: the
+     * deletion of "b" in emoji, "a", "b" is at the offset 2.
+     * <p>
+     * Why (Swing, ATK, wrapper): Swing gives the offset of the change in {@code char}s, see
+     * {@link #changeWithoutSnapshotSendsTheOffset}, and the wrapper sent it as it was. The native layer takes the
+     * length from the character counts before and after the change, so only the offset needs the conversion.
+     */
+    @Test
+    void changeWithoutSnapshotCountsCharactersOutsideTheBmpAsOne() throws Exception {
+        // Without the listener, so that the change of the text leaves no snapshot.
+        onEdt(() -> {
+            fieldContext.removePropertyChangeListener(AtkWrapper.propertyChangeListener);
+            field.setText("😀ab");
+            fieldContext.addPropertyChangeListener(AtkWrapper.propertyChangeListener);
+            return null;
+        });
+        bridge.clear();
+
+        remove(3, 1);
+
+        assertEquals(List.of(
+                        RecordingNativeBridge.Call.of("emitSignal", fieldContext,
+                                AtkSignal.TEXT_PROPERTY_CHANGED, new Object[] {2})),
+                textSignals());
+    }
+
+    /**
+     * Checks: the offset and the length of an insertion that a component reports with an
+     * {@code AccessibleTextSequence} count characters: an emoji inserted after "A" is the character 1 and has the
+     * length 1.
+     * <p>
+     * Why (ATK, wrapper): {@code AccessibleTextSequence} counts {@code char}s like the rest of Swing, and the
+     * wrapper sent its indexes as they were. Swing's own components do not send a sequence; other components do,
+     * see {@link #textSequenceKeepsItsText}.
+     */
+    @Test
+    void insertedTextSequenceCountsCharactersOutsideTheBmpAsOne() throws Exception {
+        setText("A😀BC");
+        bridge.clear();
+
+        fireTextSequence(new AccessibleTextSequence(1, 3, "😀"), null);
+
+        assertEquals(List.of(
+                        RecordingNativeBridge.Call.of("emitSignal", fieldContext,
+                                AtkSignal.TEXT_PROPERTY_CHANGED_INSERT, new Object[] {1, 1, "😀"})),
+                textSignals());
+    }
+
+    /**
+     * Checks: the offset of a deletion that a component reports with an {@code AccessibleTextSequence} counts
+     * characters: "B" removed behind "A" and an emoji is at the offset 2.
+     * <p>
+     * Why (ATK, wrapper): as for an insertion, see {@link #insertedTextSequenceCountsCharactersOutsideTheBmpAsOne}.
+     * The text before the removed text is the same before and after the deletion, so the wrapper counts it in the
+     * current text.
+     */
+    @Test
+    void removedTextSequenceCountsCharactersOutsideTheBmpAsOne() throws Exception {
+        setText("A😀C");
+        bridge.clear();
+
+        fireTextSequence(null, new AccessibleTextSequence(3, 4, "B"));
+
+        assertEquals(List.of(
+                        RecordingNativeBridge.Call.of("emitSignal", fieldContext,
+                                AtkSignal.TEXT_PROPERTY_CHANGED_DELETE, new Object[] {2, 1, "B"})),
+                textSignals());
+    }
+
+    /**
+     * Checks: the caret moves, a text change and the focus of an HTML editor pane add no listener to the pane or to
+     * its document, and the caret event of the pane counts characters behind an emoji.
+     * <p>
+     * Why (Swing, wrapper): {@code AccessibleJEditorPaneHTML.getAccessibleText} returns a new
+     * {@code JEditorPaneAccessibleHypertextSupport} on every call, and its constructors add a caret listener to the
+     * pane and document listeners to its document, which nothing removes. The wrapper reads the text at these
+     * events to convert their offsets and to keep its snapshot, so a call of {@code getAccessibleText} there would
+     * add listeners with every caret move, and every later move would run all of them. The context of a Swing text
+     * component is its own {@code AccessibleText}, and the wrapper reads the text from it.
+     */
+    @Test
+    void eventsOfAnHtmlPaneAddNoListeners() throws Exception {
+        JEditorPane pane = onEdt(() -> new JEditorPane("text/html", "<html><body>A😀B</body></html>"));
+        AccessibleContext paneContext = onEdt(pane::getAccessibleContext);
+        AbstractDocument document = (AbstractDocument) pane.getDocument();
+        // The document starts with a line break, so the caret behind the emoji is at the index 4 of Swing.
+        assertEquals("\nA😀B", onEdt(() -> document.getText(0, document.getLength())));
+        onEdt(() -> {
+            paneContext.addPropertyChangeListener(AtkWrapper.propertyChangeListener);
+            pane.setCaretPosition(0);
+            return null;
+        });
+        int caretListeners = pane.getCaretListeners().length;
+        int documentListeners = document.getDocumentListeners().length;
+        bridge.clear();
+
+        try {
+            onEdt(() -> {
+                paneContext.firePropertyChange(AccessibleContext.ACCESSIBLE_STATE_PROPERTY, null,
+                        AccessibleState.FOCUSED);
+                pane.setCaretPosition(4);
+                pane.setCaretPosition(5);
+                document.insertString(5, "C", null);
+                pane.setCaretPosition(1);
+                return null;
+            });
+        } finally {
+            onEdt(() -> {
+                paneContext.removePropertyChangeListener(AtkWrapper.propertyChangeListener);
+                return null;
+            });
+        }
+
+        // The events ran through the wrapper: the caret behind the emoji is the character 3.
+        assertEquals(RecordingNativeBridge.Call.of("emitSignal", paneContext,
+                        AtkSignal.TEXT_CARET_MOVED, new Object[] {3}),
+                bridge.signals(AtkSignal.TEXT_CARET_MOVED).get(0));
+        assertEquals(caretListeners, pane.getCaretListeners().length, "caret listeners of the pane");
+        assertEquals(documentListeners, document.getDocumentListeners().length, "listeners of the document");
     }
 }
