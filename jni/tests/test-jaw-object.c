@@ -444,6 +444,93 @@ static void test_insertion_past_the_end(void) {
         jaw_test_fixture("textOf", CONTEXT_TO_STRING_FIXTURE, context), "ABC");
 }
 
+/*
+ * Two calls of atk_hypertext_get_link for the same link return the same
+ * AtkHyperlink, and another link has another one (IJPL-264051). The function
+ * returns its link without a reference of the caller, so the native layer owns
+ * it; it used to create a new object with a JNI global reference on every call
+ * and never released it, so every read of a link over AT-SPI leaked one.
+ */
+static void test_same_link_gives_the_same_object(void) {
+    jobject context = jaw_test_fixture(
+        "htmlPaneWithLinks", "()Ljavax/accessibility/AccessibleContext;");
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+    g_assert_true(ATK_IS_HYPERTEXT(object));
+    AtkHypertext *hypertext = ATK_HYPERTEXT(object);
+
+    AtkHyperlink *first = atk_hypertext_get_link(hypertext, 0);
+    g_assert_nonnull(first);
+    g_assert_true(atk_hypertext_get_link(hypertext, 0) == first);
+
+    AtkHyperlink *second = atk_hypertext_get_link(hypertext, 1);
+    g_assert_nonnull(second);
+    g_assert_true(second != first);
+}
+
+/*
+ * After a change of the document, the link of an index is a new AtkHyperlink,
+ * and the native layer releases the old one (IJPL-264051). Swing builds new
+ * links for a changed document; the native layer keeps one link per index and
+ * replaces it when the Java layer returns another link, so the links of a
+ * hypertext that changes often do not pile up.
+ */
+static void test_replaced_link_is_released(void) {
+    jobject context = jaw_test_fixture(
+        "htmlPaneWithLinks", "()Ljavax/accessibility/AccessibleContext;");
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+    g_assert_true(ATK_IS_HYPERTEXT(object));
+    AtkHypertext *hypertext = ATK_HYPERTEXT(object);
+
+    AtkHyperlink *old_link = atk_hypertext_get_link(hypertext, 0);
+    g_assert_nonnull(old_link);
+    gpointer old_link_alive = old_link;
+    g_object_add_weak_pointer(G_OBJECT(old_link), &old_link_alive);
+
+    g_assert_nonnull(jaw_test_fixture(
+        "setHtmlPaneText",
+        "(Ljavax/accessibility/AccessibleContext;)Ljavax/accessibility/"
+        "AccessibleContext;",
+        context));
+    AtkHyperlink *new_link = atk_hypertext_get_link(hypertext, 0);
+
+    g_assert_nonnull(new_link);
+    g_assert_null(old_link_alive);
+}
+
+/*
+ * The link of an index that the text no longer has is released when the links
+ * are counted again, and that index gives no link (IJPL-264051). The native
+ * layer replaces the link of an index only when the index is read again, and
+ * nobody reads an index beyond the count, so the links of a text that lost
+ * some of them would stay until the hypertext goes.
+ */
+static void test_link_of_a_removed_index_is_released(void) {
+    jobject context = jaw_test_fixture(
+        "htmlPaneWithLinks", "()Ljavax/accessibility/AccessibleContext;");
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+    g_assert_true(ATK_IS_HYPERTEXT(object));
+    AtkHypertext *hypertext = ATK_HYPERTEXT(object);
+
+    g_assert_cmpint(atk_hypertext_get_n_links(hypertext), ==, 2);
+    AtkHyperlink *second_link = atk_hypertext_get_link(hypertext, 1);
+    g_assert_nonnull(second_link);
+    gpointer second_link_alive = second_link;
+    g_object_add_weak_pointer(G_OBJECT(second_link), &second_link_alive);
+
+    g_assert_nonnull(jaw_test_fixture(
+        "setHtmlPaneText",
+        "(Ljavax/accessibility/AccessibleContext;)Ljavax/accessibility/"
+        "AccessibleContext;",
+        context));
+
+    g_assert_cmpint(atk_hypertext_get_n_links(hypertext), ==, 1);
+    g_assert_null(second_link_alive);
+    g_assert_null(atk_hypertext_get_link(hypertext, 1));
+}
+
 int main(int argc, char **argv) {
     jaw_test_init(&argc, &argv);
 
@@ -480,6 +567,12 @@ int main(int argc, char **argv) {
                  test_insertion_into_empty_field);
     jaw_test_add("/jaw/editable-text/insertion-past-the-end",
                  test_insertion_past_the_end);
+    jaw_test_add("/jaw/hypertext/same-link-gives-the-same-object",
+                 test_same_link_gives_the_same_object);
+    jaw_test_add("/jaw/hypertext/replaced-link-is-released",
+                 test_replaced_link_is_released);
+    jaw_test_add("/jaw/hypertext/link-of-a-removed-index-is-released",
+                 test_link_of_a_removed_index_is_released);
 
     return jaw_test_run();
 }
