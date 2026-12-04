@@ -45,6 +45,13 @@ public class AtkKeyEvent {
     private static final int ATK_KEY_EVENT_PRESSED = 0;
     private static final int ATK_KEY_EVENT_RELEASED = 1;
 
+    /*
+     * The keysym of a key that has none, GDK_KEY_VoidSymbol, which GDK reports for such a key. 0 is no keysym:
+     * gdk_keyval_name returns NULL for it, and Orca 46 (src/orca/input_event.py of ORCA_46_2) calls a method of
+     * that name when it builds the event of a key.
+     */
+    static final int VOID_SYMBOL = 0xffffff;
+
     static {
         // Non-alphanumeric symbols that need to be mapped to X11 keysym names
         nonAlphaNumericMap = new HashMap<>(40);
@@ -147,7 +154,7 @@ public class AtkKeyEvent {
             tempKeyval = keyInfo.gdkKeyCode();
             tempString = keyInfo.gdkKeyString();
         } else if (character == KeyEvent.CHAR_UNDEFINED) {
-            tempKeyval = 0;
+            tempKeyval = VOID_SYMBOL;
             tempString = KeyEvent.getKeyText(e.getKeyCode());
         } else {
             tempKeyval = isCtrlKeyDown && character < 0x20
@@ -178,17 +185,17 @@ public class AtkKeyEvent {
      * that GDK gives it, see UnicodeKeysyms: its keysym from the time before Unicode, such as Cyrillic_zhe for "ж",
      * or 0x01000000 plus its code point when it has none. The code point itself, which the wrapper used, names
      * another symbol or none there. A control character and a surrogate are not characters of a key and have no
-     * keysym: the keysyms of Latin-1 are 0x20 to 0x7e and 0xa0 to 0xff.
+     * keysym, VOID_SYMBOL: the keysyms of Latin-1 are 0x20 to 0x7e and 0xa0 to 0xff.
      */
     private static int keysymOf(int character) {
         if (character < 0x20 || (character >= 0x7f && character < 0xa0)) {
-            return 0;
+            return VOID_SYMBOL;
         }
         if (character < 0x100) {
             return character;
         }
         if (character >= Character.MIN_SURROGATE && character <= Character.MAX_SURROGATE) {
-            return 0;
+            return VOID_SYMBOL;
         }
         return UnicodeKeysyms.keysymOf(character);
     }
