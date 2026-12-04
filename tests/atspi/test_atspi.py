@@ -58,6 +58,11 @@ WORDS_TEXT = "Hi " + EMOJI + " there"
 EDIT_FIELD_NAME = "Emoji edit"
 EDIT_TEXT = "AB"
 
+# The button of AtspiTestApp with an emoji in its name and its description, see EMOJI_BUTTON there.
+FOLDER_EMOJI = "\U0001F4C2"
+EMOJI_BUTTON_NAME = "Open " + FOLDER_EMOJI
+EMOJI_BUTTON_DESCRIPTION = "Opens a folder " + FOLDER_EMOJI
+
 ACTIVE = "object:state-changed:active"
 FOCUSED = "object:state-changed:focused"
 CARET_MOVED = "object:text-caret-moved"
@@ -194,6 +199,25 @@ def test_key_reaches_the_application(app, journal):
         "the focus back on the button '%s' after the menu closed" % BUTTON_NAME,
         journal=journal,
     )
+
+
+def test_name_and_description_with_emoji_reach_the_client(app, journal):
+    """Checks: a button whose name and description end with an emoji outside the BMP is on the bus with that
+    name and that description, and the application still runs after the client read them.
+
+    Why (wrapper, ATK): the AT-SPI bridge sends the name and the description of an object over D-Bus, and
+    libdbus aborts the process on a string that is not valid UTF-8 (IJPL-262655). The native layer converted
+    them with `GetStringUTFChars`, which returns modified UTF-8, where the emoji is two surrogates of three bytes
+    each, and the application aborted as soon as a client read the name. The native tests see the strings that ATK gets, but not D-Bus.
+    """
+    button = wait_for(
+        lambda: find_descendant(app.frame, EMOJI_BUTTON_NAME),
+        "the button '%s' below the frame" % EMOJI_BUTTON_NAME,
+        journal=journal,
+    )
+    assert button.get_role() == Atspi.Role.PUSH_BUTTON
+    assert button.get_description() == EMOJI_BUTTON_DESCRIPTION
+    assert app.process.poll() is None, "the application exited after the client read the name and the description"
 
 
 @pytest.fixture(scope="module")
