@@ -51,6 +51,13 @@ TEXT_FIELD_NAME = "Unicode text"
 EMOJI = "\U0001F600"
 TEXT = "A" + EMOJI + "B"
 
+# The text fields of AtspiTestApp with a text of their own, see EMOJI_WORDS_TEXT and EMOJI_EDIT_TEXT there. In
+# WORDS_TEXT the emoji is the character 3 and "there" starts at the character 5; for Swing it starts at the index 6.
+WORDS_FIELD_NAME = "Emoji words"
+WORDS_TEXT = "Hi " + EMOJI + " there"
+EDIT_FIELD_NAME = "Emoji edit"
+EDIT_TEXT = "AB"
+
 ACTIVE = "object:state-changed:active"
 FOCUSED = "object:state-changed:focused"
 CARET_MOVED = "object:text-caret-moved"
@@ -293,6 +300,102 @@ def test_text_with_emoji_is_read_in_characters(text_field):
     assert Atspi.Text.get_character_at_offset(text_field, 1) == ord(EMOJI)
 
 
+@pytest.fixture(scope="module")
+def words_field(app, journal):
+    """The text field of AtspiTestApp with WORDS_TEXT, which no test changes."""
+    return wait_for(
+        lambda: find_descendant(app.frame, WORDS_FIELD_NAME),
+        "the text field '%s' below the frame" % WORDS_FIELD_NAME,
+        journal=journal,
+    )
+
+
+def test_string_at_offset_counts_the_emoji_as_one_character(words_field):
+    """Checks: `get_string_at_offset` with the granularity `char` gives the emoji as the character 3, from 3 to
+    4, and the space behind it as the character 4; with the granularity `word` the word "there" behind the emoji
+    goes from 5 to 10, the end of the text.
+
+    Why (Swing, wrapper): a client that reads by characters or words moves by the offsets of the answer.
+    `AtkText` finds the boundaries in the `char`s of the Java text, with
+    `BreakIterator` for words, and converts the offset of the request and both offsets of the answer. A wrong
+    conversion gives half a surrogate pair, or a word one character too far, behind every emoji.
+    """
+    emoji = Atspi.Text.get_string_at_offset(words_field, 3, Atspi.TextGranularity.CHAR)
+    assert (emoji.content, emoji.start_offset, emoji.end_offset) == (EMOJI, 3, 4)
+    space = Atspi.Text.get_string_at_offset(words_field, 4, Atspi.TextGranularity.CHAR)
+    assert (space.content, space.start_offset, space.end_offset) == (" ", 4, 5)
+    word = Atspi.Text.get_string_at_offset(words_field, 6, Atspi.TextGranularity.WORD)
+    assert (word.content, word.start_offset, word.end_offset) == ("there", 5, 10)
+
+
+def test_text_up_to_the_end_starts_at_the_emoji(words_field):
+    """Checks: `get_text` from the character 3 with the end offset -1 gives the text from the emoji to the end.
+
+    Why (ATK, wrapper): -1 as the end offset means the end of the text, which `AtkText` takes from the Java text
+    in `char`s, while the start offset counts characters. Both must meet at the same place of the text.
+    """
+    assert Atspi.Text.get_text(words_field, 3, -1) == EMOJI + " there"
+
+
+def test_selection_around_the_emoji_is_reported_in_characters(words_field):
+    """Checks: a selection that a client adds over the emoji, from 3 to 4, is reported with the same offsets and
+    the emoji as its text; a selection set from 3 to 6 is reported from 3 to 6; after the client removes it, the
+    field has no selection.
+
+    Why (Swing, wrapper): Swing selects in `char`s, so `AtkText` converts the offsets of `add_selection` and
+    `set_selection` and the offsets that `get_selection` reads back. A selection that ends inside the surrogate
+    pair, or a reported end one character too far, would make a client read the wrong selected text.
+    """
+    try:
+        assert Atspi.Text.add_selection(words_field, 3, 4)
+        wait_for(lambda: Atspi.Text.get_n_selections(words_field) == 1, "the selection of the emoji")
+        selection = Atspi.Text.get_selection(words_field, 0)
+        assert (selection.start_offset, selection.end_offset) == (3, 4)
+        assert Atspi.Text.get_text(words_field, selection.start_offset, selection.end_offset) == EMOJI
+
+        assert Atspi.Text.set_selection(words_field, 0, 3, 6)
+        wait_for(
+            lambda: Atspi.Text.get_selection(words_field, 0).end_offset == 6,
+            "the selection from 3 to 6",
+        )
+        assert Atspi.Text.get_selection(words_field, 0).start_offset == 3
+    finally:
+        Atspi.Text.remove_selection(words_field, 0)
+    wait_for(lambda: Atspi.Text.get_n_selections(words_field) == 0, "no selection after remove_selection")
+
+
+def test_caret_set_behind_the_emoji_stays_there(words_field):
+    """Checks: after a client sets the caret to the character 4, behind the emoji, `get_caret_offset` gives 4.
+
+    Why (Swing, wrapper): the caret of Swing is at the index 5 there. `AtkText` converts the offset in both
+    directions; a caret inside the surrogate pair, or reported one character too far, sends a screen reader to
+    the wrong character.
+    """
+    assert Atspi.Text.set_caret_offset(words_field, 4)
+    wait_for(lambda: Atspi.Text.get_caret_offset(words_field) == 4, "the caret at the offset 4")
+
+
+def test_emoji_has_extents_and_is_found_at_its_point(words_field):
+    """Checks: the emoji, the character 3, has extents with a width and a height between the extents of the
+    spaces around it, and a point in its left quarter gives the offset 3.
+
+    Why (Swing, wrapper): a screen reader shows the character under the caret and finds the character under
+    the mouse with these calls. `AtkText` asks Swing for the bounds at the first `char` of the surrogate pair and
+    converts the index of a point back to a character offset. Swing gives the index of the nearest boundary, so
+    the test takes a point closer to the start of the emoji than to its end.
+    """
+    emoji = Atspi.Text.get_character_extents(words_field, 3, Atspi.CoordType.SCREEN)
+    before = Atspi.Text.get_character_extents(words_field, 2, Atspi.CoordType.SCREEN)
+    after = Atspi.Text.get_character_extents(words_field, 4, Atspi.CoordType.SCREEN)
+    assert emoji.width > 0 and emoji.height > 0, "the extents of the emoji: %r" % ((emoji.x, emoji.width),)
+    assert before.x < emoji.x < after.x, "the x of the characters 2, 3 and 4: %r" % ((before.x, emoji.x, after.x),)
+
+    offset = Atspi.Text.get_offset_at_point(
+        words_field, emoji.x + emoji.width // 4, emoji.y + emoji.height // 2, Atspi.CoordType.SCREEN
+    )
+    assert offset == 3
+
+
 def test_erasing_emoji_removes_one_character(text_field, journal):
     """Checks: BackSpace behind the emoji removes the whole emoji and delivers `object:text-changed:delete`
     with the offset 1, the length 1 and the emoji as its text; the text is then "AB" with two characters and the
@@ -318,6 +421,57 @@ def test_erasing_emoji_removes_one_character(text_field, journal):
     assert (deleted.detail1, deleted.detail2) == (1, 1), TEXT_DELETED
     assert deleted.event.any_data == EMOJI, "the text of %s" % TEXT_DELETED
     assert Atspi.Text.get_caret_offset(text_field) == 1
+
+
+def test_emoji_inserted_and_deleted_by_a_client(app, journal):
+    """Checks: an emoji that a client inserts with `EditableText.insert_text` at the character 1 of "AB" makes
+    the text "A", emoji, "B", and delivers `object:text-changed:insert` with the offset 1, the length 1 and the
+    emoji as its text; `delete_text` from 1 to 2 then restores "AB" and delivers `object:text-changed:delete`
+    with the same offset, length and text.
+
+    Why (wrapper, ATK): the text comes over D-Bus as UTF-8, and the native layer gives it to Java as a string
+    of two `char`s; `AtkEditableText` converts the character offsets to the Swing indices. The events of the
+    change go through the snapshot of the focused field, which counts the change in characters again.
+
+    Why (test setup): the field has the focus first, because the wrapper sends a change with its text only for
+    the field it keeps a snapshot of, the one that got the focus last.
+    """
+    field = wait_for(
+        lambda: find_descendant(app.frame, EDIT_FIELD_NAME),
+        "the text field '%s' below the frame" % EDIT_FIELD_NAME,
+        journal=journal,
+    )
+    events_before = len(journal.events)
+    if not Atspi.Component.grab_focus(field):
+        pytest.fail("the text field '%s' refused the focus" % EDIT_FIELD_NAME)
+    wait_for(
+        lambda: journal.find(FOCUSED, name=EDIT_FIELD_NAME, detail1=1, start=events_before),
+        "%s from the text field '%s'" % (FOCUSED, EDIT_FIELD_NAME),
+        journal=journal,
+    )
+    assert _text(field) == EDIT_TEXT, "setup: the text of the field '%s'" % EDIT_FIELD_NAME
+
+    events_before = len(journal.events)
+    assert Atspi.EditableText.insert_text(field, 1, EMOJI, len(EMOJI.encode("utf-8")))
+    inserted = wait_for(
+        lambda: journal.find(TEXT_INSERTED, name=EDIT_FIELD_NAME, start=events_before),
+        "%s from the text field '%s'" % (TEXT_INSERTED, EDIT_FIELD_NAME),
+        journal=journal,
+    )
+    assert _text(field) == "A" + EMOJI + "B"
+    assert (inserted.detail1, inserted.detail2) == (1, 1), TEXT_INSERTED
+    assert inserted.event.any_data == EMOJI, "the text of %s" % TEXT_INSERTED
+
+    events_before = len(journal.events)
+    assert Atspi.EditableText.delete_text(field, 1, 2)
+    deleted = wait_for(
+        lambda: journal.find(TEXT_DELETED, name=EDIT_FIELD_NAME, start=events_before),
+        "%s from the text field '%s'" % (TEXT_DELETED, EDIT_FIELD_NAME),
+        journal=journal,
+    )
+    assert _text(field) == EDIT_TEXT
+    assert (deleted.detail1, deleted.detail2) == (1, 1), TEXT_DELETED
+    assert deleted.event.any_data == EMOJI, "the text of %s" % TEXT_DELETED
 
 
 def _ancestors(accessible):
