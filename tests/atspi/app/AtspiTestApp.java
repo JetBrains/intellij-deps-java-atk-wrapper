@@ -71,6 +71,17 @@ public final class AtspiTestApp {
     static final String UNICODE_TEXT = "A\uD83D\uDE00B";
     static final String UNICODE_TEXT_FIELD_NAME = "Unicode text";
 
+    /**
+     * Two words around an emoji outside the BMP (U+1F600): "Hi", a space, the emoji, a space and "there". The
+     * text tests of test_atspi.py read it in characters, words and selections and never change it.
+     */
+    static final String EMOJI_WORDS_TEXT = "Hi \uD83D\uDE00 there";
+    static final String EMOJI_WORDS_FIELD_NAME = "Emoji words";
+
+    /** The text of the field that the editing test of test_atspi.py changes through AT-SPI and restores. */
+    static final String EMOJI_EDIT_TEXT = "AB";
+    static final String EMOJI_EDIT_FIELD_NAME = "Emoji edit";
+
     /** The label of the combo box, which gives the combo box its name, and its selected item, the second of three. */
     static final String COMBO_BOX_LABEL = "Size:";
     static final String COMBO_BOX_SELECTED_ITEM = "Medium";
@@ -265,6 +276,15 @@ public final class AtspiTestApp {
             htmlPane.setCaretPosition(0);
             htmlPane.getAccessibleContext().setAccessibleName(HTML_PANE_NAME);
             panel.add(htmlPane);
+
+            // The text fields of the text tests of test_atspi.py that need a text of their own. They come last:
+            // the tests reach them by their names, not with the Tab key.
+            JTextField emojiWordsField = new JTextField(EMOJI_WORDS_TEXT, 12);
+            emojiWordsField.getAccessibleContext().setAccessibleName(EMOJI_WORDS_FIELD_NAME);
+            panel.add(emojiWordsField);
+            JTextField emojiEditField = new JTextField(EMOJI_EDIT_TEXT, 6);
+            emojiEditField.getAccessibleContext().setAccessibleName(EMOJI_EDIT_FIELD_NAME);
+            panel.add(emojiEditField);
 
             frame.pack();
             frame.setLocationRelativeTo(null);
