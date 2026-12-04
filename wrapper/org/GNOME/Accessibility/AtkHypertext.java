@@ -89,7 +89,7 @@ public class AtkHypertext extends AtkText {
         return AtkUtil.invokeInSwingAndWait(() -> {
             AccessibleHyperlink link = accessibleHypertext.getLink(linkIndex);
             if (link != null) {
-                return AtkHyperlink.createAtkHyperlink(link);
+                return AtkHyperlink.createAtkHyperlink(link, accessibleHypertext);
             }
             return null;
         }, null);
@@ -120,7 +120,7 @@ public class AtkHypertext extends AtkText {
      * the character specified by charIndex.
      * Called from native code via JNI.
      *
-     * @param charIndex a character index
+     * @param charIndex a character index, a code point offset as in {@link AtkText}
      * @return an index into the array of hyperlinks in this hypertext,
      * or -1 if there is no hyperlink associated with this character
      */
@@ -134,7 +134,12 @@ public class AtkHypertext extends AtkText {
         }
 
         return AtkUtil.invokeInSwingAndWait(() -> {
-            return accessibleHypertext.getLinkIndex(charIndex);
+            String text = AtkText.extractText(accessibleHypertext);
+            if (charIndex < 0 || charIndex >= text.codePointCount(0, text.length())) {
+                return -1;
+            }
+            // Swing takes a UTF-16 index.
+            return accessibleHypertext.getLinkIndex(text.offsetByCodePoints(0, charIndex));
         }, -1);
     }
 }

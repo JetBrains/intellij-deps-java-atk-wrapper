@@ -22,6 +22,7 @@ package org.GNOME.Accessibility;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleHyperlink;
+import javax.accessibility.AccessibleText;
 import java.awt.EventQueue;
 import java.lang.ref.WeakReference;
 
@@ -30,12 +31,16 @@ import java.lang.ref.WeakReference;
  * <p>
  * This class provides a bridge between Java's AccessibleHyperlink interface
  * and the ATK (Accessibility Toolkit) hyperlink interface.
+ * <p>
+ * Swing gives the start and the end of a link as UTF-16 indices into the text of its hypertext, and ATK counts
+ * code points, see {@link AtkText}. A link keeps the {@link AccessibleText} of its hypertext to convert them.
  */
 public class AtkHyperlink {
 
     private final WeakReference<AccessibleHyperlink> accessibleHyperlinkWeakRef;
+    private final WeakReference<AccessibleText> hypertextWeakRef;
 
-    private AtkHyperlink(AccessibleHyperlink accessibleHyperlink) {
+    private AtkHyperlink(AccessibleHyperlink accessibleHyperlink, AccessibleText hypertext) {
         assert EventQueue.isDispatchThread();
 
         if (accessibleHyperlink == null) {
@@ -43,12 +48,31 @@ public class AtkHyperlink {
         }
 
         accessibleHyperlinkWeakRef = new WeakReference<AccessibleHyperlink>(accessibleHyperlink);
+        hypertextWeakRef = new WeakReference<AccessibleText>(hypertext);
     }
 
-    static AtkHyperlink createAtkHyperlink(AccessibleHyperlink accessibleHyperlink) {
+    /**
+     * @param accessibleHyperlink the link
+     * @param hypertext           the text of the hypertext that holds the link, whose UTF-16 indices the start and the
+     *                            end of the link are
+     */
+    static AtkHyperlink createAtkHyperlink(AccessibleHyperlink accessibleHyperlink, AccessibleText hypertext) {
         return AtkUtil.invokeInSwingAndWait(() -> {
-            return new AtkHyperlink(accessibleHyperlink);
+            return new AtkHyperlink(accessibleHyperlink, hypertext);
         }, null);
+    }
+
+    /**
+     * Converts a UTF-16 index of Swing into the text of the hypertext to a code point offset. Runs on the EDT.
+     *
+     * @return the code point offset, or {@code utf16Index} itself when it is negative or the hypertext is gone
+     */
+    private int toCodePointIndex(int utf16Index) {
+        AccessibleText hypertext = hypertextWeakRef.get();
+        if (hypertext == null || utf16Index < 0) {
+            return utf16Index;
+        }
+        return AtkText.utf16IndexToCodePointIndex(utf16Index, AtkText.extractText(hypertext));
     }
 
     /* JNI upcalls section */
@@ -106,7 +130,7 @@ public class AtkHyperlink {
      * Gets the index with the hypertext document at which this link ends.
      * Called from native code via JNI.
      *
-     * @return the index with the hypertext document at which this link ends,
+     * @return the code point offset in the hypertext document at which this link ends,
      * or 0 if an error happened.
      */
     private int get_end_index() {
@@ -116,7 +140,7 @@ public class AtkHyperlink {
         }
 
         return AtkUtil.invokeInSwingAndWait(() -> {
-            return accessibleHyperlink.getEndIndex();
+            return toCodePointIndex(accessibleHyperlink.getEndIndex());
         }, 0);
     }
 
@@ -124,7 +148,7 @@ public class AtkHyperlink {
      * Gets the index with the hypertext document at which this link begins.
      * Called from native code via JNI.
      *
-     * @return the index with the hypertext document at which this link begins,
+     * @return the code point offset in the hypertext document at which this link begins,
      * or 0 if an error happened
      */
     private int get_start_index() {
@@ -134,7 +158,7 @@ public class AtkHyperlink {
         }
 
         return AtkUtil.invokeInSwingAndWait(() -> {
-            return accessibleHyperlink.getStartIndex();
+            return toCodePointIndex(accessibleHyperlink.getStartIndex());
         }, 0);
     }
 
