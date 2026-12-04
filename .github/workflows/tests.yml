@@ -1,6 +1,6 @@
 # Runs the tests for every pull request and for every push to master: the Java and the native unit tests
 # (make check), the AT-SPI integration tests (make check-atspi) and the tests of what Orca says
-# (make check-orca).
+# (make check-orca), and the native and the AT-SPI tests again with the sanitizers.
 name: Tests
 
 on:
@@ -64,5 +64,54 @@ jobs:
             test-reports/
             tests/atspi/logs/
             tests/atspi/logs-orca/
+            jni/tests/*.log
+          if-no-files-found: ignore
+
+  # The native unit tests and the AT-SPI integration tests of a build with AddressSanitizer and
+  # UndefinedBehaviorSanitizer, see configure --enable-sanitizers. An error that a sanitizer finds fails the job.
+  # The Java unit tests run no native code, and the tests of what Orca says add nothing for the sanitizers.
+  sanitizers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install the packages of the build and of the tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf autoconf-archive automake libtool pkg-config \
+            libgirepository1.0-dev libatk1.0-dev libatk-bridge2.0-dev libdbus-1-dev \
+            xvfb xauth dbus at-spi2-core gir1.2-atspi-2.0 python3-gi python3-pytest openbox x11-utils
+
+      # AddressSanitizer of older compilers cannot map its shadow memory when the kernel randomizes the address
+      # space with more bits, and every test program then crashes at start.
+      - name: Limit the address space randomization for AddressSanitizer
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Build with the sanitizers
+        run: |
+          ./autogen.sh --enable-sanitizers --enable-java-tests=no --enable-native-tests=yes
+          make
+
+      - name: Native unit tests
+        run: make check JUNIT_REPORT_SUFFIX=-asan
+
+      - name: AT-SPI integration tests
+        run: make check-atspi JUNIT_REPORT_SUFFIX=-asan
+
+      - name: Upload the reports and the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sanitizer-results
+          path: |
+            test-reports/
+            tests/atspi/logs/
             jni/tests/*.log
           if-no-files-found: ignore
