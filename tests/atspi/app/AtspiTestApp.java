@@ -36,6 +36,7 @@ import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
+import javax.swing.JEditorPane;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -87,6 +88,17 @@ public final class AtspiTestApp {
     static final String DIALOG_CANCEL_BUTTON = "Cancel";
 
     /**
+     * Two dialogs of which the second one opens when the first one closes, see {@link #askTwoQuestions}: the
+     * button of the test window that opens the first dialog, and the title and the button of each dialog. No
+     * name is a part of another name of the application.
+     */
+    static final String ASK_TWO_QUESTIONS_BUTTON = "Ask two questions";
+    static final String QUESTION_ONE_TITLE = "Question one";
+    static final String QUESTION_ONE_BUTTON = "Answer one";
+    static final String QUESTION_TWO_TITLE = "Question two";
+    static final String QUESTION_TWO_BUTTON = "Answer two";
+
+    /**
      * The button of the test window that sends two announcements for the assistive technology, see
      * {@link #announce}: first the assertive one, which has an emoji outside the BMP, then the polite one.
      */
@@ -114,6 +126,14 @@ public final class AtspiTestApp {
     static final String[] NARROWING_LIST_ROWS = {"apple", "banana", "cherry", "damson"};
     static final String PLAIN_TEXT_FIELD_NAME = "Plain text";
     static final String EDITOR_TEXT_FIELD_NAME = "Editor text";
+
+    /**
+     * The read-only HTML pane of the test of a text that gets the focus in {@code test_orca.py}, and the text of
+     * its body. The text of the pane starts with the line break of its {@code head} element, and the caret is
+     * before it, as in a pane that shows a message and that nobody edited.
+     */
+    static final String HTML_PANE_NAME = "Read-only HTML";
+    static final String HTML_PANE_TEXT = "Copy finished without errors";
 
     /** The argument that makes the application run {@link #lateWrapper()} and not show the test window. */
     static final String LATE_WRAPPER = "late-wrapper";
@@ -184,6 +204,12 @@ public final class AtspiTestApp {
             showDialogButton.addActionListener(event -> confirmationDialog(frame).setVisible(true));
             panel.add(showDialogButton);
 
+            // Opens two dialogs, one after the other, for the test of a dialog that follows a dialog in
+            // test_orca.py. The test gives it the focus itself, as it does for the button above.
+            JButton askTwoQuestionsButton = new JButton(ASK_TWO_QUESTIONS_BUTTON);
+            askTwoQuestionsButton.addActionListener(event -> askTwoQuestions(frame));
+            panel.add(askTwoQuestionsButton);
+
             // Sends two announcements, for the announcement test of test_atspi.py. The test gives it the focus
             // itself, as it does for the button above.
             JButton announceButton = new JButton(ANNOUNCE_BUTTON);
@@ -228,6 +254,17 @@ public final class AtspiTestApp {
                 }
             });
             panel.add(narrowingList);
+
+            // The read-only HTML pane of the test of a text that gets the focus in test_orca.py. It comes behind
+            // the components that the tests reach with the Tab key: the test gives it the focus itself.
+            JEditorPane htmlPane = new JEditorPane();
+            htmlPane.setContentType("text/html");
+            htmlPane.setEditable(false);
+            htmlPane.setText("<html><head></head><body>" + HTML_PANE_TEXT + "</body></html>");
+            // setText leaves the caret at the end of the text. The test needs it before the line break.
+            htmlPane.setCaretPosition(0);
+            htmlPane.getAccessibleContext().setAccessibleName(HTML_PANE_NAME);
+            panel.add(htmlPane);
 
             frame.pack();
             frame.setLocationRelativeTo(null);
@@ -361,6 +398,31 @@ public final class AtspiTestApp {
                 return enableButton;
             }
         });
+        dialog.pack();
+        dialog.setLocationRelativeTo(owner);
+        return dialog;
+    }
+
+    /**
+     * Shows a modal dialog and, when it closes, a second one at once, so that no other window of the application
+     * is active between them.
+     * <p>
+     * This is an application that asks two questions in a row.
+     */
+    private static void askTwoQuestions(Frame owner) {
+        questionDialog(owner, QUESTION_ONE_TITLE, QUESTION_ONE_BUTTON).setVisible(true);
+        questionDialog(owner, QUESTION_TWO_TITLE, QUESTION_TWO_BUTTON).setVisible(true);
+    }
+
+    /** Builds a modal dialog with one button, which has the focus. The button and the key Escape close it. */
+    private static JDialog questionDialog(Frame owner, String title, String buttonText) {
+        JDialog dialog = new JDialog(owner, title, true);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JButton button = new JButton(buttonText);
+        button.addActionListener(event -> dialog.dispose());
+        dialog.add(button);
+        dialog.getRootPane().registerKeyboardAction(event -> dialog.dispose(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         dialog.pack();
         dialog.setLocationRelativeTo(owner);
         return dialog;

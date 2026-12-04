@@ -82,6 +82,13 @@ DIALOG_TAB_STEPS = (
     (DIALOG_CHECK_BOX_NAME, ("optimize behavior", "checked")),
 )
 
+# The two dialogs of AtspiTestApp that follow each other, see ASK_TWO_QUESTIONS_BUTTON and the constants below it
+# there: the button of the window that opens the first dialog, and the title and the button of each dialog.
+ASK_TWO_QUESTIONS_NAME = "Ask two questions"
+QUESTION_ONE_BUTTON_NAME = "Answer one"
+QUESTION_TWO_NAME = "Question two"
+QUESTION_TWO_BUTTON_NAME = "Answer two"
+
 # The two text fields of AtspiTestApp, see PLAIN_TEXT_FIELD_NAME and EDITOR_TEXT_FIELD_NAME there: Swing erases a
 # character of the first one itself, the application erases a character of the second one in a
 # KeyEventDispatcher, as an application that handles its own shortcuts does. Each test puts the text FIELD_TEXT
@@ -103,6 +110,10 @@ NARROWING_LIST_SECOND_ROW = "banana"
 # The list has four rows. The key X leaves three, and then the key Z, which removes the last row, leaves two.
 NARROWING_LIST_COUNT_AFTER_X = "list with 3 items"
 NARROWING_LIST_COUNT_AFTER_Z = "list with 2 items"
+
+# The read-only HTML pane of AtspiTestApp and the text of its body, see HTML_PANE_NAME and HTML_PANE_TEXT there.
+HTML_PANE_NAME = "Read-only HTML"
+HTML_PANE_TEXT = "Copy finished without errors"
 
 
 @pytest.fixture(scope="module")
@@ -372,6 +383,58 @@ def test_orca_announces_tab_navigation_in_dialog(app, journal, orca):
         close_dialog(app, journal)
 
 
+def _close_question_dialogs(app, journal):
+    """Closes the question dialogs that are open with the key Escape, and puts the focus on the first button of
+    the window, where it was when the window opened. Also works when no dialog opened."""
+    for _ in range(2):
+        if window_is_active(app.frame):
+            break
+        events_before = len(journal.events)
+        press(KEY_ESCAPE)
+        wait_for(
+            lambda: journal.find(FOCUSED, detail1=1, start=events_before),
+            "cleanup: %s from the next window after the key Escape closed a dialog" % FOCUSED,
+            journal=journal,
+        )
+    close_dialog(app, journal)
+
+
+def test_orca_announces_dialog_that_follows_another_dialog(app, journal, orca):
+    """Checks: when a dialog closes and a second dialog of the application opens at once, Orca says the title
+    of the second dialog and the name of its button.
+
+    Why (Swing, Orca, wrapper): the wrapper reports the activation of a window with the state `active`
+    (IJPL-261986). AWT tells the first dialog that it is no longer active when the second one becomes active,
+    so the two changes of the state follow each other at once. Orca 50 drops an event that comes less than
+    0.1 s after an event of the same type from the same application (`EventManager._ignore_by_spam_filter`),
+    and it says the title of a window only for this event. While the wrapper sent the change of the first
+    dialog first, Orca dropped the one of the second dialog: it said the button of the second dialog, and not
+    its title. Only here Orca itself decides which event it keeps.
+    """
+    button = wait_for(
+        lambda: find_descendant(app.frame, ASK_TWO_QUESTIONS_NAME),
+        "setup: the button '%s' below the frame" % ASK_TWO_QUESTIONS_NAME,
+        journal=journal,
+    )
+    give_focus(button, ASK_TWO_QUESTIONS_NAME, journal)
+    try:
+        press_for_focus(KEY_SPACE, "Space", QUESTION_ONE_BUTTON_NAME, journal)
+        # Orca says the first dialog late. The second dialog opens when Orca is done with it.
+        orca.wait_until_quiet()
+        speech_before = orca.mark()
+        press_for_focus(KEY_SPACE, "Space", QUESTION_TWO_BUTTON_NAME, journal)
+        for what, phrase in (("the title", QUESTION_TWO_NAME), ("the focused button", QUESTION_TWO_BUTTON_NAME)):
+            orca.wait_for_phrase(
+                phrase,
+                mark=speech_before,
+                what="Orca to say %s, '%s', after the dialog '%s' opened behind another dialog"
+                % (what, phrase, QUESTION_TWO_NAME),
+                journal=journal,
+            )
+    finally:
+        _close_question_dialogs(app, journal)
+
+
 def _event_since(journal, start, event_type, name):
     for event in journal.events[start:]:
         if event.type.startswith(event_type) and event.name == name:
@@ -619,6 +682,38 @@ def test_orca_says_item_and_item_count_when_key_leaves_list_as_it_is(app, journa
     _focus_narrowing_list_on_its_first_row(app, journal, orca)
 
     _press_and_listen_to_list(journal, orca, KEY_Q, "Q", NARROWING_LIST_SECOND_ROW, NARROWING_LIST_COUNT_AFTER_Z)
+
+
+def test_orca_says_text_of_read_only_html_pane_that_gets_focus(app, journal, orca):
+    """Checks: when a read-only HTML pane gets the focus with its caret at offset 0, Orca says the text of the
+    pane.
+
+    Why (Swing, Orca, wrapper): the text of a Swing HTML pane starts with the line break of its `head` element,
+    which is not on the screen, and the caret of a pane that was not edited is before it. Orca speaks the line
+    at the caret of a text that gets the focus. The wrapper ended a line at that line break, so the line was
+    empty: Orca 50 said the name and the role of the pane, and not its text. The unit tests check the line of
+    the wrapper; only here Orca itself decides what it says.
+    """
+    pane = wait_for(
+        lambda: find_descendant(app.frame, HTML_PANE_NAME),
+        "setup: the HTML pane '%s' below the frame" % HTML_PANE_NAME,
+        journal=journal,
+    )
+    caret_offset = Atspi.Text.get_caret_offset(pane)
+    if caret_offset != 0:
+        pytest.fail("setup: the caret of '%s' is at offset %d, not at the start" % (HTML_PANE_NAME, caret_offset))
+    # Orca says the keys and the focus changes of the tests before late. They must not mix with the pane.
+    orca.wait_until_quiet()
+
+    speech_before = orca.mark()
+    give_focus(pane, HTML_PANE_NAME, journal)
+    orca.wait_for_phrase(
+        HTML_PANE_TEXT,
+        mark=speech_before,
+        what="Orca to say the text '%s' after the focus moved to the HTML pane '%s'"
+        % (HTML_PANE_TEXT, HTML_PANE_NAME),
+        journal=journal,
+    )
 
 
 def test_orca_announces_first_dialog_of_new_application(journal, orca):

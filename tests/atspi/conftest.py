@@ -249,8 +249,9 @@ def window_is_active(frame):
 
     A Swing window has the state while it is focused and one of its components has the focus
     (`Frame.AccessibleAWTFrame.getAccessibleStateSet`). AWT fires no event when the state changes, and the
-    wrapper sends one only at the first focus event of an activation and at the deactivation. So the state is
-    asked from the application each time, not taken from the cache of libatspi.
+    wrapper sends one only at the first focus event of an activation, and for a deactivation only when no other
+    window of the application becomes active. So the state is asked from the application each time, not taken
+    from the cache of libatspi.
     """
     frame.clear_cache()
     return frame.get_state_set().contains(Atspi.StateType.ACTIVE)
