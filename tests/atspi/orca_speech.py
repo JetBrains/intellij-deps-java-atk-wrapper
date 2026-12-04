@@ -18,6 +18,7 @@
 
 Orca writes every phrase that it sends to the speech synthesizer into its debug log, as a line with
 `SPEECH OUTPUT: '<text>'`, also when no synthesizer works. So the tests need no audio: they read the log.
+A phrase with a line break takes more than one line of the log, and the tests get it with that line break.
 
 Orca opens the debug file of `--debug-file` with a block buffer and never flushes it, so a reader sees a phrase
 late. Orca also runs `orca-customizations.py` from its data directory once at startup; the file written here
@@ -45,7 +46,8 @@ ORCA_READY_PHRASE = "Screen reader on."
 SPEECH_MARKER = "SPEECH OUTPUT: '"
 # The text ends at a quote that is the last character of the line or is followed by the voice: Orca 3.36
 # appends the voice directly, Orca 49 after a space. A text with a quote before a space is cut there.
-_SPEECH_TEXT = re.compile(r"(.*?)'(?:$|[ {<\[])")
+# A text with a line break goes on in the next lines of the log, so the pattern also matches over lines.
+_SPEECH_TEXT = re.compile(r"(.*?)'(?:$|[ {<\[])", re.DOTALL)
 
 # Orca 3.36 does not catch an exception of this file, and its startup would fail, so the file catches it.
 ORCA_CUSTOMIZATIONS = '''\
@@ -72,6 +74,8 @@ class Orca:
         self.log_dir = log_dir
         self._offset = 0
         self._phrases = []
+        # The start of a phrase with a line break, until the line with its end is read.
+        self._unfinished = None
 
     def _read(self):
         """Reads the complete lines that Orca added to its debug log since the last call."""
@@ -88,11 +92,22 @@ class Orca:
         self._offset += end + 1
         for line in data[:end].decode("utf-8", errors="replace").split("\n"):
             start = line.find(SPEECH_MARKER)
-            if start < 0:
+            if start >= 0:
+                if self._unfinished is not None:
+                    # The end of the phrase before was not found: keep what there is of it.
+                    self._phrases.append(self._unfinished)
+                rest = line[start + len(SPEECH_MARKER):]
+            elif self._unfinished is not None:
+                # Orca indents the lines of a phrase after its first one.
+                rest = self._unfinished + "\n" + line.lstrip()
+            else:
                 continue
-            rest = line[start + len(SPEECH_MARKER):]
             match = _SPEECH_TEXT.match(rest)
-            self._phrases.append(match.group(1) if match else rest)
+            if match:
+                self._phrases.append(match.group(1))
+                self._unfinished = None
+            else:
+                self._unfinished = rest
 
     def phrases(self):
         self._read()
