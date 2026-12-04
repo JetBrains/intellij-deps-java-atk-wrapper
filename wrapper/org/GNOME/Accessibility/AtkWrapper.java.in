@@ -36,6 +36,7 @@ import javax.swing.JPopupMenu;
 import javax.swing.JTree;
 import javax.swing.MenuElement;
 import javax.swing.MenuSelectionManager;
+import javax.swing.Timer;
 import javax.swing.event.ChangeListener;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -83,6 +84,18 @@ public class AtkWrapper {
 
     // The active window whose state ACTIVE was reported to ATK last. Used only on the EDT.
     private static WeakReference<Accessible> reportedActiveWindowRef = null;
+
+    // How long the report of a deactivation waits for another window of the application to become active.
+    static final int DEACTIVATION_REPORT_DELAY_MS = 200;
+
+    // The windows that lost the activation, in this order, until their deactivation is reported or dropped. More
+    // than one window waits when a window becomes active and inactive again with no report of its activation, as a
+    // window with no component that can take the focus does. Used only on the EDT.
+    private static final java.util.List<WeakReference<Accessible>> deactivatedWindowRefs = new ArrayList<>();
+
+    // Reports the deactivation of deactivatedWindowRefs when no window of the application became active in time.
+    // A Swing timer runs its action on the EDT.
+    private static final Timer deactivationReportTimer = createDeactivationReportTimer();
 
     // The key presses that reached the native layer, through reportKeyEvent or the AWT listener, by identity.
     // The other path can get the same event later and must not send it again. KeyEvent does not override equals,
@@ -807,6 +820,10 @@ public class AtkWrapper {
                 if (log.isLoggable(Level.FINE)) {
                     log.fine("AtkWrapper shutdown hook called");
                 }
+                // An application exits soon after it closed a window, and the report of its deactivation would
+                // reach the native layer after the cleanup, while other shutdown hooks keep the JVM alive. Stopping
+                // the timer also cancels an action that it already posted to the EDT.
+                deactivationReportTimer.stop();
                 nativeCleanup();
             }));
 
@@ -1191,6 +1208,7 @@ public class AtkWrapper {
         cancelListPresentation();
         listModelChangeCount = 0;
         reportedActiveWindowRef = null;
+        forgetDeactivatedWindows();
     }
 
     /**
@@ -1202,22 +1220,66 @@ public class AtkWrapper {
      * <p>This state change replaces the event {@code window:activate}. The X11 device of libatspi fails on that
      * event when the X server already destroyed the previous window, and the screen reader exits.
      *
+     * <p>The activation stays in the application, so the deactivation of the window before is not reported, see
+     * {@link #reportInactiveWindow}.
+     *
      * @param activeWindow the active window, or null when no window of the application is active
      */
     static void reportActiveWindow(Accessible activeWindow) {
-        if (activeWindow == null || activeWindow == dereference(reportedActiveWindowRef)) {
+        if (activeWindow == null) {
+            return;
+        }
+        forgetDeactivatedWindows();
+        if (activeWindow == dereference(reportedActiveWindowRef)) {
             return;
         }
         reportedActiveWindowRef = new WeakReference<>(activeWindow);
         reportActiveState(activeWindow, true);
     }
 
-    /** Reports that a window lost the state ACTIVE. */
+    /**
+     * Reports that a window lost the state ACTIVE, unless another window of the application becomes active
+     * within {@link #DEACTIVATION_REPORT_DELAY_MS}.
+     *
+     * <p>AWT deactivates a window at the moment when the next window of the application becomes active, or a
+     * few milliseconds before it. A screen reader can take two changes of the state ACTIVE that follow each other
+     * at once for a repeated event and drop the second one, which is the activation of the next window. So the
+     * report waits, and {@link #reportActiveWindow} drops it: the screen reader learns from the activation of
+     * the next window that the window before is not active.
+     *
+     * <p>A window that becomes active and inactive again while the report waits does not replace the window
+     * before it: the activation of a window is reported at the focus of its component, so a window with no
+     * component that can take the focus has none, and the screen reader would keep the window before as active.
+     * All waiting windows are reported together, in the order of their deactivation.
+     */
     static void reportInactiveWindow(Accessible window) {
         if (window == dereference(reportedActiveWindowRef)) {
             reportedActiveWindowRef = null;
         }
-        reportActiveState(window, false);
+        if (deactivatedWindowRefs.stream().noneMatch(ref -> ref.get() == window)) {
+            deactivatedWindowRefs.add(new WeakReference<>(window));
+        }
+        deactivationReportTimer.restart();
+    }
+
+    private static Timer createDeactivationReportTimer() {
+        Timer timer = new Timer(DEACTIVATION_REPORT_DELAY_MS, event -> {
+            java.util.List<WeakReference<Accessible>> windowRefs = new ArrayList<>(deactivatedWindowRefs);
+            deactivatedWindowRefs.clear();
+            for (WeakReference<Accessible> windowRef : windowRefs) {
+                Accessible window = windowRef.get();
+                if (window != null) {
+                    reportActiveState(window, false);
+                }
+            }
+        });
+        timer.setRepeats(false);
+        return timer;
+    }
+
+    private static void forgetDeactivatedWindows() {
+        deactivationReportTimer.stop();
+        deactivatedWindowRefs.clear();
     }
 
     private static void reportActiveState(Accessible window, boolean active) {
