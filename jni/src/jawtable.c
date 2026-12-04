@@ -125,8 +125,8 @@ static void jaw_table_set_summary(AtkTable *table, AtkObject *summary);
 
 typedef struct _TableData {
     jobject atk_table;
-    const gchar *row_or_column_description;
-    jstring jstrRowOrColumnDescription;
+    /* Allocated by jaw_util_jstring_to_utf8_gchar, freed with g_free. */
+    gchar *row_or_column_description;
 } TableData;
 
 #define JAW_GET_TABLE(table, def_ret)                                          \
@@ -263,22 +263,13 @@ void jaw_table_data_finalize(gpointer p) {
         return;
     }
 
+    g_clear_pointer(&data->row_or_column_description, g_free);
+
     JNIEnv *jniEnv = jaw_util_get_jni_env();
 
     if (jniEnv == NULL) {
         g_debug("%s: JNIEnv is NULL in finalize", G_STRFUNC);
     } else {
-        if (data->jstrRowOrColumnDescription != NULL) {
-            if (data->row_or_column_description != NULL) {
-                (*jniEnv)->ReleaseStringUTFChars(
-                    jniEnv, data->jstrRowOrColumnDescription,
-                    data->row_or_column_description);
-                data->row_or_column_description = NULL;
-            }
-            (*jniEnv)->DeleteGlobalRef(jniEnv,
-                                       data->jstrRowOrColumnDescription);
-            data->jstrRowOrColumnDescription = NULL;
-        }
         if (data->atk_table != NULL) {
             (*jniEnv)->DeleteGlobalRef(jniEnv, data->atk_table);
             data->atk_table = NULL;
@@ -717,33 +708,15 @@ static const gchar *jaw_table_get_column_description(AtkTable *table,
         return NULL;
     }
 
-    if (data->jstrRowOrColumnDescription != NULL) {
-        if (data->row_or_column_description != NULL) {
-            (*jniEnv)->ReleaseStringUTFChars(jniEnv,
-                                             data->jstrRowOrColumnDescription,
-                                             data->row_or_column_description);
-            data->row_or_column_description = NULL;
-        }
-        (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrRowOrColumnDescription);
-        data->jstrRowOrColumnDescription = NULL;
-    }
-
-    data->jstrRowOrColumnDescription = (*jniEnv)->NewGlobalRef(jniEnv, jstr);
-    if (data->jstrRowOrColumnDescription == NULL) {
-        return NULL;
-    }
-    data->row_or_column_description = (*jniEnv)->GetStringUTFChars(
-        jniEnv, data->jstrRowOrColumnDescription, NULL);
-    if ((*jniEnv)->ExceptionCheck(jniEnv) ||
-        data->row_or_column_description == NULL) {
-        jaw_jni_clear_exception(jniEnv);
-
-        // data->jstrRowOrColumnDescription != NULL
-        (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrRowOrColumnDescription);
-        data->jstrRowOrColumnDescription = NULL;
-
-        return NULL;
-    }
+    /*
+     * Not GetStringUTFChars: it returns modified UTF-8, where a character
+     * outside the Basic Multilingual Plane is two encoded surrogates, which is
+     * not valid UTF-8 for ATK and D-Bus.
+     */
+    g_free(data->row_or_column_description);
+    data->row_or_column_description =
+        jaw_util_jstring_to_utf8_gchar(jniEnv, jstr);
+    (*jniEnv)->DeleteLocalRef(jniEnv, jstr);
 
     return data->row_or_column_description;
 }
@@ -785,33 +758,11 @@ static const gchar *jaw_table_get_row_description(AtkTable *table, gint row) {
         return NULL;
     }
 
-    if (data->jstrRowOrColumnDescription != NULL) {
-        if (data->row_or_column_description != NULL) {
-            (*jniEnv)->ReleaseStringUTFChars(jniEnv,
-                                             data->jstrRowOrColumnDescription,
-                                             data->row_or_column_description);
-            data->row_or_column_description = NULL;
-        }
-        (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrRowOrColumnDescription);
-        data->jstrRowOrColumnDescription = NULL;
-    }
-
-    data->jstrRowOrColumnDescription = (*jniEnv)->NewGlobalRef(jniEnv, jstr);
-    if (data->jstrRowOrColumnDescription == NULL) {
-        return NULL;
-    }
-    data->row_or_column_description = (*jniEnv)->GetStringUTFChars(
-        jniEnv, data->jstrRowOrColumnDescription, NULL);
-    if ((*jniEnv)->ExceptionCheck(jniEnv) ||
-        data->row_or_column_description == NULL) {
-        jaw_jni_clear_exception(jniEnv);
-
-        // data->jstrRowOrColumnDescription != NULL
-        (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrRowOrColumnDescription);
-        data->jstrRowOrColumnDescription = NULL;
-
-        return NULL;
-    }
+    /* Not GetStringUTFChars, see jaw_table_get_column_description. */
+    g_free(data->row_or_column_description);
+    data->row_or_column_description =
+        jaw_util_jstring_to_utf8_gchar(jniEnv, jstr);
+    (*jniEnv)->DeleteLocalRef(jniEnv, jstr);
 
     return data->row_or_column_description;
 }
@@ -1233,7 +1184,8 @@ static void jaw_table_set_row_description(AtkTable *table, gint row,
         return;
     }
 
-    jstring jstr = (*jniEnv)->NewStringUTF(jniEnv, description);
+    /* Not NewStringUTF: it takes modified UTF-8. */
+    jstring jstr = jaw_util_utf8_gchar_to_jstring(jniEnv, description);
     if (jstr == NULL) {
         g_debug("%s: Failed to create jstr from description", G_STRFUNC);
         return;
@@ -1275,7 +1227,8 @@ static void jaw_table_set_column_description(AtkTable *table, gint column,
         return;
     }
 
-    jstring jstr = (*jniEnv)->NewStringUTF(jniEnv, description);
+    /* Not NewStringUTF: it takes modified UTF-8. */
+    jstring jstr = jaw_util_utf8_gchar_to_jstring(jniEnv, description);
     if (jstr == NULL) {
         g_debug("%s: Failed to create jstr from description", G_STRFUNC);
         return;
