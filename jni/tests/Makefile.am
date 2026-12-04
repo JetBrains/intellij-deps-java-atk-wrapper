@@ -7,9 +7,9 @@
 # would load a second copy of it from there. configure --disable-native-tests turns the tests
 # off.
 #
-# The test JVM always runs with -Xcheck:jni. JAW_TEST_JNI_WARNINGS=fail, in the environment or
-# on the make command line, makes a message of the JNI checks fail the test that caused it;
-# without it the messages are only reported in the log.
+# The test JVM always runs with -Xcheck:jni, and a message of the JNI checks fails the test that
+# caused it. JAW_TEST_JNI_WARNINGS=report, in the environment or on the make command line, only
+# reports the messages in the log, for example with a JDK whose own native code prints them.
 #
 # configure --enable-sanitizers builds the library and the test programs with AddressSanitizer
 # and UndefinedBehaviorSanitizer. An error ends the test program, so its report is in the log of

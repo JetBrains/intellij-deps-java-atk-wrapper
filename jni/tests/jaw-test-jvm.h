@@ -29,9 +29,9 @@
  * Each test builds its own components through NativeTestFixtures; jaw_test_add
  * resets the static state of the Java layer before each test.
  *
- * The JVM always runs with -Xcheck:jni. A message of the JNI checks is reported
- * for the test during which the JVM printed it; with JAW_TEST_JNI_WARNINGS=fail
- * in the environment it fails that test.
+ * The JVM always runs with -Xcheck:jni. A message of the JNI checks fails the
+ * test during which the JVM printed it; with JAW_TEST_JNI_WARNINGS=report in
+ * the environment it is only reported for that test.
  *
  * Writing a test:
  * - Register it with jaw_test_add, not g_test_add_func.

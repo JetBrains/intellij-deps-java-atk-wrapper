@@ -56,7 +56,10 @@ static jfieldID wrapper_accessibility_enabled = NULL;
 
 /* The messages of -Xcheck:jni that the JVM printed so far. */
 static gint jni_check_messages = 0;
-/* JAW_TEST_JNI_WARNINGS=fail: a message of -Xcheck:jni fails the test. */
+/*
+ * Whether a message of -Xcheck:jni fails the test; JAW_TEST_JNI_WARNINGS=report
+ * only reports it.
+ */
 static gboolean jni_check_fails_test = FALSE;
 
 static gboolean is_jni_check_message(const char *text) {
@@ -187,7 +190,7 @@ void jaw_test_init(int *argc, char ***argv) {
     }
 
     jni_check_fails_test =
-        g_strcmp0(g_getenv("JAW_TEST_JNI_WARNINGS"), "fail") == 0;
+        g_strcmp0(g_getenv("JAW_TEST_JNI_WARNINGS"), "report") != 0;
 
     create_jvm(class_path);
 

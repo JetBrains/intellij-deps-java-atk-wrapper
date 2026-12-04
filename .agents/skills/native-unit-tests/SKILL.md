@@ -76,7 +76,7 @@ points elsewhere); on macOS `configure` turns them off.
 
 ```bash
 ./autogen.sh && make && make check
-make check JAW_TEST_JNI_WARNINGS=fail                 # a message of -Xcheck:jni fails its test
+make check JAW_TEST_JNI_WARNINGS=report               # a message of -Xcheck:jni is only reported
 make check JAW_TEST_JVM_OPTIONS=-Xlog:jni+resolve=debug
 ```
 

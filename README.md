@@ -90,8 +90,8 @@ test program writes `TEST-native-<program>.xml` next to the Java reports. `JAW_T
 a run.
 
 The test JVM always runs with `-Xcheck:jni`, so the tests also check how the native layer uses JNI. A message of the
-JNI checks is reported in the log of the test that caused it; `make check JAW_TEST_JNI_WARNINGS=fail` makes it fail
-that test.
+JNI checks fails the test that caused it and is in the log of that test; `make check JAW_TEST_JNI_WARNINGS=report`
+only reports it, for example with a JDK whose own native code prints such messages.
 
 `configure --enable-sanitizers` builds the native library and the test programs with AddressSanitizer and
 UndefinedBehaviorSanitizer, and `make check` then fails on a memory error or on undefined behavior in the native

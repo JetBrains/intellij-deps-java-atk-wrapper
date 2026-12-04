@@ -97,7 +97,7 @@ compiled into a temporary directory, see `java-unit-tests`.
 | Command | What runs | Results |
 |---|---|---|
 | `make check` | The Java unit tests, and the native unit tests where `configure` found what they need | `test-reports/TEST-junit-*.xml`, `test-reports/TEST-native-*.xml`, `jni/tests/*.log` |
-| `make check JAW_TEST_JNI_WARNINGS=fail` | The same; a message of `-Xcheck:jni` fails the test that caused it | |
+| `make check JAW_TEST_JNI_WARNINGS=report` | The same, but a message of `-Xcheck:jni` is only reported instead of failing the test that caused it | |
 | `make check-atspi` | The AT-SPI integration tests, which `make check` does not run | `test-reports/TEST-atspi.xml`, `tests/atspi/logs/` |
 | `make check-orca` | The tests of what Orca says | `test-reports/TEST-atspi-orca.xml`, `tests/atspi/logs-orca/` |
 | `./autogen.sh --enable-sanitizers && make && make check` | The native unit tests with AddressSanitizer and UBSan; `make check-atspi` runs the application with them too | as above |
