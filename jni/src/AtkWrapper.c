@@ -1734,6 +1734,8 @@ static gboolean key_dispatch_handler(gpointer p) {
         if (tmp_string != NULL) {
             event->string = g_strdup(tmp_string);
             (*jniEnv)->ReleaseStringUTFChars(jniEnv, jstr, tmp_string);
+        } else {
+            jaw_jni_clear_exception(jniEnv);
         }
 
         (*jniEnv)->DeleteLocalRef(jniEnv, jstr);

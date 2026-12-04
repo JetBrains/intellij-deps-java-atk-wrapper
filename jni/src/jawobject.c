@@ -511,6 +511,11 @@ static void jaw_object_set_name(AtkObject *atk_obj, const gchar *name) {
     jstring jstr = NULL;
     if (name != NULL) {
         jstr = (*jniEnv)->NewStringUTF(jniEnv, name);
+        if (jstr == NULL) {
+            /* Keep the name rather than set it to null. */
+            jaw_jni_clear_exception(jniEnv);
+            return;
+        }
     }
 
     (*jniEnv)->CallStaticVoidMethod(jniEnv, cachedObjectAtkObjectClass,
@@ -617,6 +622,11 @@ static void jaw_object_set_description(AtkObject *atk_obj,
     jstring jstr = NULL;
     if (description != NULL) {
         jstr = (*jniEnv)->NewStringUTF(jniEnv, description);
+        if (jstr == NULL) {
+            /* Keep the description rather than set it to null. */
+            jaw_jni_clear_exception(jniEnv);
+            return;
+        }
     }
 
     (*jniEnv)->CallStaticVoidMethod(jniEnv, cachedObjectAtkObjectClass,
