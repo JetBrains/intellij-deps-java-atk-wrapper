@@ -18,6 +18,7 @@
 
 package org.GNOME.Accessibility;
 
+import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.InvocationTargetException;
 import java.util.Map;
@@ -124,6 +125,17 @@ final class NativeTestFixtures {
             table.setAccessibleColumnDescription(0, columnDescription);
             return context;
         });
+    }
+
+    /**
+     * The key event that the wrapper sends for the typed character {@code codePoint}: for a character outside the
+     * BMP the event of its low surrogate, joined with the high surrogate before it, as {@code AtkWrapper} sends it.
+     */
+    static AtkKeyEvent typedKeyEvent(int codePoint) throws Exception {
+        char keyChar = Character.isBmpCodePoint(codePoint) ? (char) codePoint : Character.lowSurrogate(codePoint);
+        KeyEvent typed = onEdt(() -> new KeyEvent(new JLabel(), KeyEvent.KEY_TYPED, 1_000L, 0,
+                KeyEvent.VK_UNDEFINED, keyChar));
+        return new AtkKeyEvent(typed, codePoint);
     }
 
     /** An HTML editor pane whose only content is the link "Open" to {@code uri}. */

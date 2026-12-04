@@ -531,6 +531,137 @@ static void test_link_of_a_removed_index_is_released(void) {
     g_assert_null(atk_hypertext_get_link(hypertext, 1));
 }
 
+/* What a key listener of ATK got: the string and the length of the event. */
+typedef struct {
+    gint calls;
+    gchar *string;
+    gint length;
+    guint keyval;
+} KeyEventSeen;
+
+/* An AtkKeySnoopFunc that copies the event into the KeyEventSeen at @data. */
+static gint remember_key_event(AtkKeyEventStruct *event, gpointer data) {
+    KeyEventSeen *seen = data;
+    seen->calls += 1;
+    g_free(seen->string);
+    seen->string = g_strdup(event->string);
+    seen->length = event->length;
+    seen->keyval = event->keyval;
+    return FALSE;
+}
+
+/*
+ * Runs the default main context until @done is TRUE or @timeout has passed,
+ * measured with the monotonic clock. An iteration that finds nothing to do
+ * sleeps a little; an iteration runs only the ready sources of the highest
+ * priority, so a count of iterations would be no timeout.
+ */
+static void run_default_context_until(const gint *done, gint64 timeout) {
+    const gint64 deadline = g_get_monotonic_time() + timeout;
+    while (!*done && g_get_monotonic_time() < deadline) {
+        if (!g_main_context_iteration(NULL, FALSE)) {
+            g_usleep(10 * G_TIME_SPAN_MILLISECOND);
+        }
+    }
+}
+
+/*
+ * Runs the sources of the default main context that are ready, until none is
+ * or @timeout has passed: a source that is always ready must not hang the test.
+ */
+static void run_ready_sources(gint64 timeout) {
+    const gint64 deadline = g_get_monotonic_time() + timeout;
+    while (g_main_context_pending(NULL) && g_get_monotonic_time() < deadline) {
+        g_main_context_iteration(NULL, FALSE);
+    }
+}
+
+/*
+ * Sends the key event of the typed character @code_point through the native
+ * method AtkWrapper.dispatchKeyEvent, which the Java layer calls, and returns
+ * what a key listener of ATK got. The native method dispatches the event from
+ * an idle source of its main context. The native tests do not load the AT-SPI
+ * bridge, which creates that context, so the source is attached to the default
+ * context of GLib, and the test runs it here.
+ *
+ * The native method attaches the idle source before it returns, and nothing
+ * else schedules a key event, so the sources that are ready after the first
+ * delivery are all the work that could deliver the event again; they run
+ * before the listener is removed, and a second delivery among them counts.
+ */
+static KeyEventSeen dispatch_typed_character(gint code_point) {
+    JNIEnv *env = jaw_test_env();
+    jobject event = jaw_test_fixture(
+        "typedKeyEvent", "(I)Lorg/GNOME/Accessibility/AtkKeyEvent;",
+        (jint)code_point);
+    g_assert_nonnull(event);
+    jclass wrapper =
+        (*env)->FindClass(env, "org/GNOME/Accessibility/AtkWrapper");
+    g_assert_nonnull(wrapper);
+    jmethodID dispatch = (*env)->GetStaticMethodID(
+        env, wrapper, "dispatchKeyEvent",
+        "(Lorg/GNOME/Accessibility/AtkKeyEvent;)V");
+    g_assert_nonnull(dispatch);
+
+    KeyEventSeen seen = {0};
+    guint listener = atk_add_key_event_listener(remember_key_event, &seen);
+    g_assert_cmpuint(listener, !=, 0);
+
+    (*env)->CallStaticVoidMethod(env, wrapper, dispatch, event);
+    g_assert_false((*env)->ExceptionCheck(env));
+    run_default_context_until(&seen.calls, G_TIME_SPAN_SECOND);
+    run_ready_sources(G_TIME_SPAN_SECOND);
+
+    atk_remove_key_event_listener(listener);
+    g_assert_cmpint(seen.calls, ==, 1);
+    return seen;
+}
+
+/*
+ * The string of the key event of a typed character outside the Basic
+ * Multilingual Plane reaches the key listeners of ATK as its four bytes of
+ * UTF-8, F0 9F 98 80 for U+1F600, with the length 4 and the keysym 0x01000000
+ * plus its code point, once (IJPL-264051). key_dispatch_handler converts the
+ * Java string to UTF-8 and takes its length in bytes; the unit tests of the
+ * Java layer see only the Java string. With GetStringUTFChars the string was
+ * two encoded surrogates of three bytes each, and the length was 2.
+ *
+ * The test covers AtkKeyEvent, AtkWrapper.dispatchKeyEvent, the native
+ * conversion and the key listener. The fixture builds the AtkKeyEvent with the
+ * code point of the character; how the Java layer joins the two typed events
+ * of the surrogates into it is a matter of the unit tests of the Java layer.
+ *
+ * The test needs the key listeners to get keys without an accessibility bus.
+ * IJPL-252515 stops them when the bus is gone; then the setup of this test must
+ * change, not its expected values.
+ */
+static void test_key_event_of_a_character_outside_the_bmp(void) {
+    KeyEventSeen seen = dispatch_typed_character(0x1F600);
+
+    g_assert_nonnull(seen.string);
+    g_assert_cmpstr(seen.string, ==, "\xF0\x9F\x98\x80");
+    g_assert_cmpint(seen.length, ==, 4);
+    g_assert_cmpuint(seen.keyval, ==, 0x0101F600);
+    g_free(seen.string);
+}
+
+/*
+ * The string of the key event of a typed Cyrillic letter reaches the key
+ * listeners of ATK as its two bytes of UTF-8, D0 B6 for "ж", with the length 2
+ * and the keysym Cyrillic_zhe, 0x6d6 (IJPL-264051). key_dispatch_handler took
+ * the length of the Java string, 1, which is not the length of its UTF-8 form
+ * for any character outside ASCII.
+ */
+static void test_key_event_of_a_cyrillic_letter(void) {
+    KeyEventSeen seen = dispatch_typed_character(0x0436);
+
+    g_assert_nonnull(seen.string);
+    g_assert_cmpstr(seen.string, ==, "\xD0\xB6");
+    g_assert_cmpint(seen.length, ==, 2);
+    g_assert_cmpuint(seen.keyval, ==, 0x6d6);
+    g_free(seen.string);
+}
+
 int main(int argc, char **argv) {
     jaw_test_init(&argc, &argv);
 
@@ -573,6 +704,10 @@ int main(int argc, char **argv) {
                  test_replaced_link_is_released);
     jaw_test_add("/jaw/hypertext/link-of-a-removed-index-is-released",
                  test_link_of_a_removed_index_is_released);
+    jaw_test_add("/jaw/key-event/character-outside-the-bmp",
+                 test_key_event_of_a_character_outside_the_bmp);
+    jaw_test_add("/jaw/key-event/cyrillic-letter",
+                 test_key_event_of_a_cyrillic_letter);
 
     return jaw_test_run();
 }
