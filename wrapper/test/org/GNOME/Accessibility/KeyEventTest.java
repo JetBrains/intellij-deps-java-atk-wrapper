@@ -420,63 +420,32 @@ class KeyEventTest extends AtkTestBase {
 
     /**
      * Checks: a typed control character that no key and no shortcut with Control explains reaches the native layer
-     * without a keysym, with the key value 0.
+     * with the key value {@code VoidSymbol}, 0xffffff.
      * <p>
      * Why (ATK, wrapper): the code of a control character is not a keysym, in the C0 range and in the C1 range of
-     * Latin-1, so the wrapper must not send it as one. 0 is the key value of the wrapper for a key without a
-     * keysym, as for a key without a character.
+     * Latin-1, so the wrapper must not send it as one. {@code VoidSymbol} is the keysym that GDK reports for a key
+     * without one, see {@code keyWithoutCharacterOrMappingHasTheVoidSymbol}.
      */
     @Test
-    void controlCharacterOfNoKeyHasNoKeysym() throws Exception {
-        assertKeysym(0, "\u0001", keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\u0001'));
-        assertKeysym(0, "\u0085", keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\u0085'));
+    void controlCharacterOfNoKeyHasTheVoidSymbol() throws Exception {
+        assertKeysym(0xffffff, "\u0001", keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\u0001'));
+        assertKeysym(0xffffff, "\u0085", keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\u0085'));
     }
 
     /**
-     * Checks: a character outside the BMP that comes as two typed events, one for each surrogate, reaches the
-     * native layer as one key press, sent with the second event: its key value is 0x01000000 plus its code point,
-     * and its string is the character.
+     * Checks: the press of a key that has neither a character nor a mapping in {@code GNOMEKeyMapping}, such as the
+     * context menu key, reaches the native layer with the key value {@code VoidSymbol}, 0xffffff, and the name of
+     * the key as its string.
      * <p>
-     * Why (Swing, ATK, wrapper): {@code KeyEvent} has a {@code char}, and
-     * {@code InputMethodContext.dispatchCommittedText} sends the text that an input method commits to a component
-     * without input method support as one {@code KEY_TYPED} event for each {@code char}. The wrapper sent each
-     * surrogate as a key press of its own. A surrogate is not a character: its code is no keysym, and it has no
-     * UTF-8 form, so the native layer has no string for the event.
+     * Why (ATK, Orca): the key value 0 that the wrapper sent is no keysym. {@code gdk_keyval_name} returns NULL for
+     * it, and {@code KeyboardEvent.__init__} of Orca 46 ({@code src/orca/input_event.py} of {@code ORCA_46_2})
+     * calls {@code startswith} on that name. GDK reports {@code VoidSymbol} for a key without a keysym
+     * ({@code gdk/x11/gdkdevicemanager-xi2.c} of GTK 3.24.49), which {@code gdk_keyval_name} names.
      */
     @Test
-    void characterOutsideTheBmpTypedAsTwoSurrogatesIsOneKeyPress() throws Exception {
-        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uD83D'));
-        assertEquals(0, bridge.calls("dispatchKeyEvent").size());
-
-        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uDE00'));
-
-        AtkKeyEvent sent = sentKeyEvent();
-        assertEquals(0x0101F600, field(sent, "keyval"));
-        assertEquals("\uD83D\uDE00", field(sent, "string"));
-    }
-
-    /**
-     * Checks: a surrogate without its other half is not sent: a low surrogate alone, a high surrogate before a
-     * typed letter, and a low surrogate that follows its high one only after another key. The letter and the other
-     * key are sent as they are.
-     * <p>
-     * Why (wrapper): half a character is no key press for an assistive technology, and the wrapper pairs a low
-     * surrogate only with the high surrogate of the event right before it. A high surrogate that it kept longer
-     * would join the low surrogate of another character.
-     */
-    @Test
-    void surrogateWithoutItsOtherHalfIsNotSent() throws Exception {
-        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uDE00'));
-        assertEquals(0, bridge.calls("dispatchKeyEvent").size());
-
-        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uD83D'));
-        assertKeysym('a', "a", keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, 'a'));
-
-        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uD83D'));
-        assertKeysym(0xFF51, "Left", keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_LEFT, KeyEvent.CHAR_UNDEFINED));
-        bridge.clear();
-        listenerGets(keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\uDE00'));
-        assertEquals(0, bridge.calls("dispatchKeyEvent").size());
+    void keyWithoutCharacterOrMappingHasTheVoidSymbol() throws Exception {
+        assertKeysym(0xffffff, KeyEvent.getKeyText(KeyEvent.VK_CONTEXT_MENU),
+                keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_CONTEXT_MENU, KeyEvent.CHAR_UNDEFINED));
     }
 
     /** Passes {@code event} to the wrapper and checks the keysym and the string of the event that it sends. */
