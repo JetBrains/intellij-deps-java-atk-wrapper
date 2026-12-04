@@ -236,7 +236,9 @@ public class AtkText {
         BreakIterator words = BreakIterator.getWordInstance();
         words.setText(text);
 
-        int segmentEnd = words.preceding(utf16Index);
+        // A word that ends at the index is before it: start from the index itself when it is a boundary, or
+        // preceding would skip that word and find none before the first word of the text.
+        int segmentEnd = words.isBoundary(utf16Index) ? utf16Index : words.preceding(utf16Index);
         if (segmentEnd == BreakIterator.DONE) return BreakIterator.DONE;
 
         int segmentStart = words.previous();
