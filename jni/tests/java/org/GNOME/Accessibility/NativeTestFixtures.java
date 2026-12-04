@@ -20,6 +20,8 @@ package org.GNOME.Accessibility;
 
 import java.awt.image.BufferedImage;
 import java.lang.reflect.InvocationTargetException;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.accessibility.AccessibleContext;
@@ -202,6 +204,32 @@ final class NativeTestFixtures {
             menuBar.add(menu);
             menu.add(item);
             return new AccessibleContext[] {menu.getAccessibleContext(), item.getAccessibleContext()};
+        });
+    }
+
+    /**
+     * The HTML panes of {@link #htmlPaneWithLinks}, so that {@link #setHtmlPaneText} finds the pane of a context.
+     * A pane refers to its context, so an entry stays until the end of the test program, which is short.
+     */
+    private static final Map<AccessibleContext, JEditorPane> HTML_PANES = new WeakHashMap<>();
+
+    /** An HTML editor pane with the links "one" and "two". */
+    static AccessibleContext htmlPaneWithLinks() throws Exception {
+        return onEdt(() -> {
+            JEditorPane pane = new JEditorPane("text/html", "<html><body><a href=\"https://example.com/one\">one</a> "
+                    + "<a href=\"https://example.com/two\">two</a></body></html>");
+            AccessibleContext context = pane.getAccessibleContext();
+            HTML_PANES.put(context, pane);
+            return context;
+        });
+    }
+
+    /** Replaces the text of the pane of {@link #htmlPaneWithLinks} with the single link "three". */
+    static AccessibleContext setHtmlPaneText(AccessibleContext context) throws Exception {
+        return onEdt(() -> {
+            HTML_PANES.get(context)
+                    .setText("<html><body><a href=\"https://example.com/three\">three</a></body></html>");
+            return context;
         });
     }
 
