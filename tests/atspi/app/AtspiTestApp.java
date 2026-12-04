@@ -82,6 +82,12 @@ public final class AtspiTestApp {
     static final String EMOJI_EDIT_TEXT = "AB";
     static final String EMOJI_EDIT_FIELD_NAME = "Emoji edit";
 
+    /**
+     * The text and the accessible description of a button with an emoji outside the BMP (U+1F4C2) at their end.
+     */
+    static final String EMOJI_BUTTON = "Open \uD83D\uDCC2";
+    static final String EMOJI_BUTTON_DESCRIPTION = "Opens a folder \uD83D\uDCC2";
+
     /** The label of the combo box, which gives the combo box its name, and its selected item, the second of three. */
     static final String COMBO_BOX_LABEL = "Size:";
     static final String COMBO_BOX_SELECTED_ITEM = "Medium";
@@ -285,6 +291,9 @@ public final class AtspiTestApp {
             JTextField emojiEditField = new JTextField(EMOJI_EDIT_TEXT, 6);
             emojiEditField.getAccessibleContext().setAccessibleName(EMOJI_EDIT_FIELD_NAME);
             panel.add(emojiEditField);
+            JButton emojiButton = new JButton(EMOJI_BUTTON);
+            emojiButton.getAccessibleContext().setAccessibleDescription(EMOJI_BUTTON_DESCRIPTION);
+            panel.add(emojiButton);
 
             frame.pack();
             frame.setLocationRelativeTo(null);
