@@ -631,6 +631,10 @@ jaw_util_get_atk_role_from_AccessibleContext(jobject jAccessibleContext) {
     jobject ac_role = (*jniEnv)->CallStaticObjectMethod(
         jniEnv, cachedUtilAtkObjectClass, cachedUtilGetAccessibleRoleMethod,
         jAccessibleContext);
+    if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+        jaw_jni_clear_exception(jniEnv);
+        ac_role = NULL;
+    }
     if (ac_role == NULL) {
         g_debug("%s: Failed to get accessible role from AccessibleContext",
                 G_STRFUNC);
