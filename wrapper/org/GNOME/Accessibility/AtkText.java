@@ -625,6 +625,39 @@ public class AtkText {
         return sb.toString();
     }
 
+    /**
+     * Returns the bounds of the text from {@code startUtf16Index} up to, but not including, {@code endUtf16Index},
+     * relative to the component, or null.
+     * <p>
+     * {@link AccessibleExtendedText#getTextBounds} takes an exclusive end, but {@code JTextComponent} rejects an end
+     * at the end of the text and returns null. Only then, the bounds of a range that ends there join the bounds of
+     * the text before its last character with the bounds of that character; a text that answers such a range itself
+     * keeps its answer.
+     */
+    private static Rectangle getTextBounds(AccessibleText accessibleText,
+                                           AccessibleExtendedText accessibleExtendedText,
+                                           String textContent, int startUtf16Index, int endUtf16Index) {
+        Rectangle bounds = accessibleExtendedText.getTextBounds(startUtf16Index, endUtf16Index);
+        if (bounds != null || endUtf16Index < textContent.length() || startUtf16Index >= endUtf16Index) {
+            return bounds;
+        }
+
+        int lastCharacterStart = textContent.offsetByCodePoints(endUtf16Index, -1);
+        Rectangle lastCharacterBounds = accessibleText.getCharacterBounds(lastCharacterStart);
+        if (lastCharacterBounds == null) {
+            return null;
+        }
+        if (startUtf16Index >= lastCharacterStart) {
+            return new Rectangle(lastCharacterBounds);
+        }
+
+        Rectangle leadingBounds = accessibleExtendedText.getTextBounds(startUtf16Index, lastCharacterStart);
+        if (leadingBounds == null) {
+            return null;
+        }
+        return leadingBounds.union(lastCharacterBounds);
+    }
+
     private record StringSequence(String str, int start_offset, int end_offset) {
     }
 
@@ -885,7 +918,8 @@ public class AtkText {
             int startUtf16Index = utf16Range[0];
             int endUtf16Index = utf16Range[1];
 
-            Rectangle textBounds = accessibleExtendedText.getTextBounds(startUtf16Index, endUtf16Index);
+            Rectangle textBounds = getTextBounds(accessibleText, accessibleExtendedText, textContent,
+                    startUtf16Index, endUtf16Index);
             if (textBounds == null) {
                 return null;
             }
