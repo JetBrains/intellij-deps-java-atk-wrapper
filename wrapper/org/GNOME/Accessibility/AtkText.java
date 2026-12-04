@@ -328,13 +328,38 @@ public class AtkText {
     }
 
     /**
+     * Counts the line breaks at the start of the text that have no place on the screen.
+     * <p>
+     * The text of a Swing HTML document starts with the line break of its {@code head} element. Swing does not
+     * draw it: the bounds of this character have no height, and the first line on the screen starts after it.
+     * A line break of an empty line has the height of the line, and is not counted.
+     *
+     * @param accessibleText The text of the component
+     * @param text           The full text of the component
+     * @return The number of leading line breaks without a height, 0 when the component has no layout yet
+     */
+    private static int countHiddenLeadingLineBreaks(AccessibleText accessibleText, String text) {
+        int count = 0;
+        while (count < text.length() && text.charAt(count) == '\n') {
+            Rectangle bounds = accessibleText.getCharacterBounds(count);
+            if (bounds == null || bounds.height != 0) {
+                break;
+            }
+            count++;
+        }
+        return count;
+    }
+
+    /**
      * Gets the start position of the line that contains the given offset.
      *
-     * @param utf16Index The UTF-16 character index within the text
-     * @param text       The full text to search within
+     * @param utf16Index              The UTF-16 character index within the text
+     * @param text                    The full text to search within
+     * @param hiddenLeadingLineBreaks The result of {@link #countHiddenLeadingLineBreaks}: these line breaks do not
+     *                                end a line, so the first line starts at 0
      * @return The start position of the current line
      */
-    private int getCurrentLineStart(int utf16Index, String text) {
+    private int getCurrentLineStart(int utf16Index, String text, int hiddenLeadingLineBreaks) {
         if (text == null || text.isEmpty()) {
             return 0;
         }
@@ -342,22 +367,24 @@ public class AtkText {
         utf16Index = clamp(utf16Index, 0, text.length() - 1);
 
         int newlineUtf16Index = text.lastIndexOf('\n', utf16Index - 1);
-        return (newlineUtf16Index == -1) ? 0 : newlineUtf16Index + 1;
+        return (newlineUtf16Index < hiddenLeadingLineBreaks) ? 0 : newlineUtf16Index + 1;
     }
 
     /**
      * Gets the end position of a line given its start position.
      *
-     * @param startUtf16Index The start position of the line
-     * @param text            The full text to search within
+     * @param startUtf16Index         The start position of the line
+     * @param text                    The full text to search within
+     * @param hiddenLeadingLineBreaks The result of {@link #countHiddenLeadingLineBreaks}: these line breaks do not
+     *                                end a line
      * @return The end position of the line (position of newline or end of text)
      */
-    private int getLineEndFromStart(int startUtf16Index, String text) {
+    private int getLineEndFromStart(int startUtf16Index, String text, int hiddenLeadingLineBreaks) {
         if (text == null || text.isEmpty()) {
             return 0;
         }
 
-        startUtf16Index = clamp(startUtf16Index, 0, text.length());
+        startUtf16Index = clamp(Math.max(startUtf16Index, hiddenLeadingLineBreaks), 0, text.length());
 
         int newlineUtf16Index = text.indexOf('\n', startUtf16Index);
         return (newlineUtf16Index == -1) ? text.length() : newlineUtf16Index;
@@ -542,8 +569,9 @@ public class AtkText {
                         return null;
                     }
 
-                    int startUtf16Index = getCurrentLineStart(utf16Index, textContent);
-                    int endUtf16Index = getLineEndFromStart(startUtf16Index, textContent);
+                    int hiddenLineBreaks = countHiddenLeadingLineBreaks(accessibleText, textContent);
+                    int startUtf16Index = getCurrentLineStart(utf16Index, textContent, hiddenLineBreaks);
+                    int endUtf16Index = getLineEndFromStart(startUtf16Index, textContent, hiddenLineBreaks);
 
                     startUtf16Index = clamp(startUtf16Index, 0, textContent.length());
                     endUtf16Index = clamp(endUtf16Index, startUtf16Index, textContent.length());
@@ -1172,8 +1200,9 @@ public class AtkText {
                 }
 
                 case AtkTextGranularity.LINE: {
-                    int startUtf16Index = getCurrentLineStart(utf16Index, textContent);
-                    int endUtf16Index = getLineEndFromStart(startUtf16Index, textContent);
+                    int hiddenLineBreaks = countHiddenLeadingLineBreaks(accessibleText, textContent);
+                    int startUtf16Index = getCurrentLineStart(utf16Index, textContent, hiddenLineBreaks);
+                    int endUtf16Index = getLineEndFromStart(startUtf16Index, textContent, hiddenLineBreaks);
 
                     startUtf16Index = clamp(startUtf16Index, 0, textContent.length());
                     endUtf16Index = clamp(endUtf16Index, startUtf16Index, textContent.length());
