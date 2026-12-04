@@ -1498,7 +1498,7 @@ public class AtkWrapper {
      * before, a release, and a typed character whose press did not reach the native layer.
      *
      * <p>ATK has only a press and a release, and a typed character goes as a second press. The typed character of
-     * a press that was sent is therefore not sent. The typed character of BackSpace has the key value 8 and not
+     * a press that was sent is therefore not sent. The typed character of BackSpace had the key value 8 and not
      * the one of the key BackSpace: it reached the assistive technology before the text change, and Orca then did
      * not take the key BackSpace for the cause of the deletion and did not speak the removed character. The typed
      * character of a letter was a second press of the same key, and Orca spoke the letter twice.
