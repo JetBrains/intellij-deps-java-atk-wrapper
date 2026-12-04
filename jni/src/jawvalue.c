@@ -203,26 +203,44 @@ static void private_get_g_value_from_java_number(JNIEnv *jniEnv,
     }
 
     if ((*jniEnv)->IsInstanceOf(jniEnv, jnumber, cachedValueByteClass)) {
+        jbyte v = (*jniEnv)->CallByteMethod(jniEnv, jnumber,
+                                            cachedValueByteValueMethod);
+        if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+            jaw_jni_clear_exception(jniEnv);
+            g_debug("%s: Exception in Byte.byteValue()", G_STRFUNC);
+            return;
+        }
+
         g_value_init(value, G_TYPE_CHAR);
-        g_value_set_schar(value,
-                          (gchar)(*jniEnv)->CallByteMethod(
-                              jniEnv, jnumber, cachedValueByteValueMethod));
+        g_value_set_schar(value, (gchar)v);
         return;
     }
 
     if ((*jniEnv)->IsInstanceOf(jniEnv, jnumber, cachedValueDoubleClass)) {
+        jdouble v = (*jniEnv)->CallDoubleMethod(jniEnv, jnumber,
+                                                cachedValueDoubleValueMethod);
+        if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+            jaw_jni_clear_exception(jniEnv);
+            g_debug("%s: Exception in Double.doubleValue()", G_STRFUNC);
+            return;
+        }
+
         g_value_init(value, G_TYPE_DOUBLE);
-        g_value_set_double(value,
-                           (gdouble)(*jniEnv)->CallDoubleMethod(
-                               jniEnv, jnumber, cachedValueDoubleValueMethod));
+        g_value_set_double(value, (gdouble)v);
         return;
     }
 
     if ((*jniEnv)->IsInstanceOf(jniEnv, jnumber, cachedValueFloatClass)) {
+        jfloat v = (*jniEnv)->CallFloatMethod(jniEnv, jnumber,
+                                              cachedValueFloatValueMethod);
+        if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+            jaw_jni_clear_exception(jniEnv);
+            g_debug("%s: Exception in Float.floatValue()", G_STRFUNC);
+            return;
+        }
+
         g_value_init(value, G_TYPE_FLOAT);
-        g_value_set_float(value,
-                          (gfloat)(*jniEnv)->CallFloatMethod(
-                              jniEnv, jnumber, cachedValueFloatValueMethod));
+        g_value_set_float(value, (gfloat)v);
         return;
     }
 
@@ -255,10 +273,16 @@ static void private_get_g_value_from_java_number(JNIEnv *jniEnv,
     }
 
     if ((*jniEnv)->IsInstanceOf(jniEnv, jnumber, cachedValueLongClass)) {
+        jlong v = (*jniEnv)->CallLongMethod(jniEnv, jnumber,
+                                            cachedValueLongValueMethod);
+        if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+            jaw_jni_clear_exception(jniEnv);
+            g_debug("%s: Exception in Long.longValue()", G_STRFUNC);
+            return;
+        }
+
         g_value_init(value, G_TYPE_INT64);
-        g_value_set_int64(value,
-                          (gint64)(*jniEnv)->CallLongMethod(
-                              jniEnv, jnumber, cachedValueLongValueMethod));
+        g_value_set_int64(value, (gint64)v);
         return;
     }
 }
@@ -383,8 +407,14 @@ static gboolean jaw_value_convert_double_to_gdouble(JNIEnv *jniEnv,
         return FALSE;
     }
 
-    *result = (gdouble)(*jniEnv)->CallDoubleMethod(
-        jniEnv, jdoubleObj, cachedValueDoubleValueMethod);
+    jdouble v = (*jniEnv)->CallDoubleMethod(jniEnv, jdoubleObj,
+                                            cachedValueDoubleValueMethod);
+    if ((*jniEnv)->ExceptionCheck(jniEnv)) {
+        jaw_jni_clear_exception(jniEnv);
+        return FALSE;
+    }
+
+    *result = (gdouble)v;
     return TRUE;
 }
 
