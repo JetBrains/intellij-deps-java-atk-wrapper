@@ -23,7 +23,9 @@ import java.lang.reflect.InvocationTargetException;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleExtendedText;
 import javax.accessibility.AccessibleTable;
+import javax.accessibility.AccessibleText;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -35,6 +37,7 @@ import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JTable;
+import javax.swing.JTextField;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
@@ -135,6 +138,23 @@ final class NativeTestFixtures {
     /** The accessible description of {@code context}, read on the EDT after the changes that are queued there. */
     static String accessibleDescription(AccessibleContext context) throws Exception {
         return onEdt(context::getAccessibleDescription);
+    }
+
+    /** An editable text field with the text {@code text}. */
+    static AccessibleContext textField(String text) throws Exception {
+        return onEdt(() -> new JTextField(text).getAccessibleContext());
+    }
+
+    /**
+     * The whole text of the text component of {@code context}, "" for an empty one, read on the EDT after the
+     * changes that are queued there.
+     */
+    static String textOf(AccessibleContext context) throws Exception {
+        return onEdt(() -> {
+            AccessibleText text = context.getAccessibleText();
+            int count = text.getCharCount();
+            return count == 0 ? "" : ((AccessibleExtendedText) text).getTextRange(0, count);
+        });
     }
 
     /** A combo box with the items "Left" and {@code selectedItem}, the second one selected, labeled by a label. */

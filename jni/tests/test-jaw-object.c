@@ -381,6 +381,69 @@ static void test_hyperlink_uri_with_non_bmp_character(void) {
     g_free(uri);
 }
 
+/* Asserts that the Java string @actual is the same text as @expected_utf8. */
+static void assert_java_string(jobject actual, const gchar *expected_utf8) {
+    g_assert_nonnull(actual);
+    JNIEnv *env = jaw_test_env();
+    jstring expected = jaw_test_string(expected_utf8);
+    jclass string_class = (*env)->GetObjectClass(env, expected);
+    jmethodID equals = (*env)->GetMethodID(env, string_class, "equals",
+                                           "(Ljava/lang/Object;)Z");
+    g_assert_nonnull(equals);
+    /* -Xcheck:jni requires an exception check before the next JNI call. */
+    jboolean equal = (*env)->CallBooleanMethod(env, expected, equals, actual);
+    g_assert_false((*env)->ExceptionCheck(env));
+    g_assert_true(equal);
+}
+
+/*
+ * Text inserted through ATK into an empty field is inserted, and the position
+ * after the insertion and the caret are behind it, counted in characters
+ * (IJPL-264051). The Java layer read no text from an empty field, because
+ * getTextRange(0, 0) of Swing returns null, so it inserted nothing, while
+ * jaw_editable_text_insert_text reported the position behind the text.
+ */
+static void test_insertion_into_empty_field(void) {
+    jobject context =
+        jaw_test_fixture("textField", STRING_FIXTURE, jaw_test_string(""));
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+    g_assert_true(ATK_IS_EDITABLE_TEXT(object));
+
+    gint position = 0;
+    atk_editable_text_insert_text(ATK_EDITABLE_TEXT(object), NON_BMP_TEXT, -1,
+                                  &position);
+
+    g_assert_cmpint(position, ==, g_utf8_strlen(NON_BMP_TEXT, -1));
+    assert_java_string(
+        jaw_test_fixture("textOf", CONTEXT_TO_STRING_FIXTURE, context),
+        NON_BMP_TEXT);
+    g_assert_cmpint(atk_text_get_caret_offset(ATK_TEXT(object)), ==, position);
+}
+
+/*
+ * Text inserted through ATK at a position past the end of a field is appended,
+ * and the position after the insertion is the new end of the text, not the
+ * given position plus the length of the text (IJPL-264051). The Java layer
+ * clamps the position to the text, and jaw_editable_text_insert_text counted
+ * from the unclamped one, so the position and the caret pointed past the end.
+ */
+static void test_insertion_past_the_end(void) {
+    jobject context =
+        jaw_test_fixture("textField", STRING_FIXTURE, jaw_test_string("AB"));
+    AtkObject *object = jaw_test_atk_object(context);
+    g_assert_nonnull(object);
+    g_assert_true(ATK_IS_EDITABLE_TEXT(object));
+
+    gint position = 10;
+    atk_editable_text_insert_text(ATK_EDITABLE_TEXT(object), "C", -1,
+                                  &position);
+
+    g_assert_cmpint(position, ==, 3);
+    assert_java_string(
+        jaw_test_fixture("textOf", CONTEXT_TO_STRING_FIXTURE, context), "ABC");
+}
+
 int main(int argc, char **argv) {
     jaw_test_init(&argc, &argv);
 
@@ -413,6 +476,10 @@ int main(int argc, char **argv) {
                  test_table_descriptions_with_non_bmp_character);
     jaw_test_add("/jaw/hyperlink/uri-with-non-bmp-character",
                  test_hyperlink_uri_with_non_bmp_character);
+    jaw_test_add("/jaw/editable-text/insertion-into-empty-field",
+                 test_insertion_into_empty_field);
+    jaw_test_add("/jaw/editable-text/insertion-past-the-end",
+                 test_insertion_past_the_end);
 
     return jaw_test_run();
 }
