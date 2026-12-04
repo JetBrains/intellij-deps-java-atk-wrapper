@@ -31,7 +31,9 @@
  *
  * The JVM always runs with -Xcheck:jni. A message of the JNI checks fails the
  * test during which the JVM printed it; with JAW_TEST_JNI_WARNINGS=report in
- * the environment it is only reported for that test.
+ * the environment it is only reported for that test. A message of the native
+ * code of the JDK is only reported: its stack starts in a native method of a
+ * JDK module.
  *
  * Writing a test:
  * - Register it with jaw_test_add, not g_test_add_func.
