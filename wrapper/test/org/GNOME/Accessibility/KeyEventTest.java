@@ -21,6 +21,7 @@ package org.GNOME.Accessibility;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.lang.reflect.Field;
 import javax.swing.JLabel;
@@ -361,6 +362,86 @@ class KeyEventTest extends AtkTestBase {
         assertEquals(String.valueOf(character), field(sent, "string"), "string of " + character);
     }
 
+    /**
+     * Checks: the press of a key with Control reaches the native layer with the keysym of the key: "a" for Control
+     * and A, "A" when Shift is down too, and "[" for Control and "[". The string stays the control character.
+     * <p>
+     * Why (Swing, ATK, wrapper): AWT turns the character of such a key into a control character while Control is
+     * down ({@code XKeysym.convertKeysym}: the character and 0x1f), so Control and A come with U+0001. The wrapper
+     * used that code as the keysym, and 1 is no keysym: the keysyms of Latin-1 are 0x20 to 0x7e and 0xa0 to 0xff,
+     * and {@code gdk_keyval_name} can only name it "0x1". GDK reports the keysym of the key for a shortcut with
+     * Control.
+     */
+    @Test
+    void keyWithControlHasTheKeysymOfTheKey() throws Exception {
+        int control = InputEvent.CTRL_DOWN_MASK;
+
+        assertKeysym('a', "\u0001", keyEvent(KeyEvent.KEY_PRESSED, control, KeyEvent.VK_A, '\u0001'));
+        assertKeysym('a', "\u0001", keyEvent(KeyEvent.KEY_RELEASED, control, KeyEvent.VK_A, '\u0001'));
+        assertKeysym('A', "\u0001",
+                keyEvent(KeyEvent.KEY_PRESSED, control | InputEvent.SHIFT_DOWN_MASK, KeyEvent.VK_A, '\u0001'));
+        assertKeysym('z', "\u001A", keyEvent(KeyEvent.KEY_PRESSED, control, KeyEvent.VK_Z, '\u001A'));
+        assertKeysym('[', "\u001B", keyEvent(KeyEvent.KEY_PRESSED, control, KeyEvent.VK_OPEN_BRACKET, '\u001B'));
+    }
+
+    /**
+     * Checks: the press of Enter, Tab, BackSpace, Escape and Delete reaches the native layer with the keysym and
+     * the name of the key, also Enter with Control, although these keys type control characters.
+     * <p>
+     * Why (wrapper): {@code GNOMEKeyMapping} gives these keys their keysym by the key code, before the character
+     * of the event is looked at. The rule for a key with Control must not take Control and Enter, which comes
+     * with the character of Control and J, for the letter.
+     */
+    @Test
+    void specialKeyHasItsOwnKeysym() throws Exception {
+        assertKeysym(0xFF0D, "Return", keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER, '\n'));
+        assertKeysym(0xFF09, "Tab", keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_TAB, '\t'));
+        assertKeysym(0xFF08, "BackSpace", keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_BACK_SPACE, '\b'));
+        assertKeysym(0xFF1B, "Escape", keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE, '\u001B'));
+        assertKeysym(0xFFFF, "Delete", keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_DELETE, '\u007F'));
+        assertKeysym(0xFF0D, "Return",
+                keyEvent(KeyEvent.KEY_PRESSED, InputEvent.CTRL_DOWN_MASK, KeyEvent.VK_ENTER, '\n'));
+    }
+
+    /**
+     * Checks: the typed character of Enter or of BackSpace whose press did not reach the native layer is sent as a
+     * press of that key, with its keysym and its name.
+     * <p>
+     * Why (Swing, ATK, wrapper): a typed character has no key code, so {@code GNOMEKeyMapping} does not know the
+     * key, and the wrapper used the control character as the keysym: 0x0A and 0x08, which are no keysyms. The
+     * codes of these keys are their characters, and the event of the character is the only one that the assistive
+     * technology gets for the key, see {@code listenerSendsATypedCharacterWhosePressWasNotSent}.
+     */
+    @Test
+    void typedControlCharacterOfASpecialKeyIsThatKey() throws Exception {
+        assertKeysym(0xFF0D, "Return", keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\n'));
+        assertKeysym(0xFF08, "BackSpace", keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\b'));
+    }
+
+    /**
+     * Checks: a typed control character that no key and no shortcut with Control explains reaches the native layer
+     * without a keysym, with the key value 0.
+     * <p>
+     * Why (ATK, wrapper): the code of a control character is not a keysym, in the C0 range and in the C1 range of
+     * Latin-1, so the wrapper must not send it as one. 0 is the key value of the wrapper for a key without a
+     * keysym, as for a key without a character.
+     */
+    @Test
+    void controlCharacterOfNoKeyHasNoKeysym() throws Exception {
+        assertKeysym(0, "\u0001", keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\u0001'));
+        assertKeysym(0, "\u0085", keyEvent(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\u0085'));
+    }
+
+    /** Passes {@code event} to the wrapper and checks the keysym and the string of the event that it sends. */
+    private void assertKeysym(int keysym, String string, KeyEvent event) throws Exception {
+        bridge.clear();
+        listenerGets(event);
+
+        AtkKeyEvent sent = sentKeyEvent();
+        assertEquals(keysym, field(sent, "keyval"), "keyval");
+        assertEquals(string, field(sent, "string"), "string");
+    }
+
     /** The only key event that reached the native layer. */
     private AtkKeyEvent sentKeyEvent() {
         assertEquals(1, bridge.calls("dispatchKeyEvent").size());
@@ -375,7 +456,11 @@ class KeyEventTest extends AtkTestBase {
     }
 
     private static KeyEvent keyEvent(int id, int keyCode, char keyChar) throws Exception {
-        return onEdt(() -> new KeyEvent(new JLabel(), id, System.currentTimeMillis(), 0, keyCode, keyChar));
+        return keyEvent(id, 0, keyCode, keyChar);
+    }
+
+    private static KeyEvent keyEvent(int id, int modifiers, int keyCode, char keyChar) throws Exception {
+        return onEdt(() -> new KeyEvent(new JLabel(), id, System.currentTimeMillis(), modifiers, keyCode, keyChar));
     }
 
     /** Reports the event the way {@code reportKeyEvent} does while accessibility is active. */
