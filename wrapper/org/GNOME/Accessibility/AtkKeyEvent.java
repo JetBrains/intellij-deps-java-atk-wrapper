@@ -167,8 +167,9 @@ public class AtkKeyEvent {
         // GNOMEKeyMapping keys use GDK keysyms (0xFF00+), safely above X11 hardware range.
         // For other keys, Java's VK_* codes (e.g. VK_Q=81) collide with X11 hardware
         // keycodes (e.g. keycode 81 = KP_Page_Up), causing Orca to falsely match grabbed keys.
-        // Use 0 for unmapped keys so Orca falls back to keyval-based matching only.
-        keycode = keyInfo != null ? keyInfo.gdkKeyCode() : 0;
+        // Use 0 for unmapped keys so Orca falls back to keyval-based matching only. The keysym of a printable key in
+        // GNOMEKeyMapping, such as colon (0x3a), is in the range of the hardware keycodes too, so it gets 0 as well.
+        keycode = keyInfo != null && keyInfo.gdkKeyCode() > 0xff ? keyInfo.gdkKeyCode() : 0;
         timestamp = e.getWhen();
 
         String nonAlphaNumericString = nonAlphaNumericMap.get(tempString);
@@ -275,7 +276,8 @@ class GNOMEKeyMapping {
     private static void initializeMap() {
         keyMap = new HashMap<>(146); // Currently only 110, so allocate 110 / 0.75
 
-        keyMap.put(KeyEvent.VK_COLON, new GNOMEKeyInfo(0x20a1, "ColonSign")); // GDK_ColonSign
+        // AWT gives the key of the keysym colon the code VK_COLON (XKeysym.java). GDK_ColonSign is "₡", a currency.
+        keyMap.put(KeyEvent.VK_COLON, new GNOMEKeyInfo(0x3a, "colon")); // GDK_colon
         keyMap.put(KeyEvent.VK_EURO_SIGN, new GNOMEKeyInfo(0x20ac, "EuroSign")); // GDK_EuroSign
         keyMap.put(KeyEvent.VK_BACK_SPACE, new GNOMEKeyInfo(0xFF08, "BackSpace")); // GDK_BackSpace
         keyMap.put(KeyEvent.VK_TAB, new GNOMEKeyInfo(0xFF09, "Tab")); // GDK_Tab
