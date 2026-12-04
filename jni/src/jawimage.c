@@ -71,8 +71,8 @@ static void jaw_image_get_image_size(AtkImage *image, gint *width,
 
 typedef struct _ImageData {
     jobject atk_image;
-    const gchar *image_description;
-    jstring jstrImageDescription;
+    /* Allocated by jaw_util_jstring_to_utf8_gchar, freed with g_free. */
+    gchar *image_description;
 } ImageData;
 
 #define JAW_GET_IMAGE(image, def_ret)                                          \
@@ -191,22 +191,13 @@ void jaw_image_data_finalize(gpointer p) {
         return;
     }
 
+    g_clear_pointer(&data->image_description, g_free);
+
     JNIEnv *jniEnv = jaw_util_get_jni_env();
 
     if (jniEnv == NULL) {
         g_debug("%s: JNIEnv is NULL in finalize", G_STRFUNC);
     } else {
-        if (data->jstrImageDescription != NULL) {
-            if (data->image_description != NULL) {
-                (*jniEnv)->ReleaseStringUTFChars(jniEnv,
-                                                 data->jstrImageDescription,
-                                                 data->image_description);
-                data->image_description = NULL;
-            }
-            (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrImageDescription);
-            data->jstrImageDescription = NULL;
-        }
-
         if (data->atk_image != NULL) {
             (*jniEnv)->DeleteGlobalRef(jniEnv, data->atk_image);
             data->atk_image = NULL;
@@ -304,31 +295,14 @@ static const gchar *jaw_image_get_image_description(AtkImage *image) {
         return NULL;
     }
 
-    if (data->jstrImageDescription != NULL) {
-        if (data->image_description != NULL) {
-            (*jniEnv)->ReleaseStringUTFChars(jniEnv, data->jstrImageDescription,
-                                             data->image_description);
-            data->image_description = NULL;
-        }
-        (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrImageDescription);
-        data->jstrImageDescription = NULL;
-    }
-
-    data->jstrImageDescription = (*jniEnv)->NewGlobalRef(jniEnv, jstr);
-    if (data->jstrImageDescription == NULL) {
-        return NULL;
-    }
-    data->image_description =
-        (*jniEnv)->GetStringUTFChars(jniEnv, data->jstrImageDescription, NULL);
-    if ((*jniEnv)->ExceptionCheck(jniEnv) || data->image_description == NULL) {
-        jaw_jni_clear_exception(jniEnv);
-
-        // data->jstrImageDescription != NULL
-        (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrImageDescription);
-        data->jstrImageDescription = NULL;
-
-        return NULL;
-    }
+    /*
+     * Not GetStringUTFChars: it returns modified UTF-8, where a character
+     * outside the Basic Multilingual Plane is two encoded surrogates, which is
+     * not valid UTF-8 for ATK and D-Bus.
+     */
+    g_free(data->image_description);
+    data->image_description = jaw_util_jstring_to_utf8_gchar(jniEnv, jstr);
+    (*jniEnv)->DeleteLocalRef(jniEnv, jstr);
 
     return data->image_description;
 }

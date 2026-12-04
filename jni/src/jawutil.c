@@ -881,7 +881,9 @@ static gboolean is_same_java_state(JNIEnv *jniEnv, jobject jobj,
  * @env: JNI environment pointer
  * @utf8: UTF-8 encoded null-terminated string to convert, or NULL
  *
- * Returns: A new jstring containing the converted text, or NULL
+ * Returns: A new jstring containing the converted text, or NULL. When
+ * NewString fails, its Java exception is cleared, so the caller can make the
+ * next JNI call.
  */
 jstring jaw_util_utf8_gchar_to_jstring(JNIEnv *env, const gchar *utf8) {
     if (utf8 == NULL) {
@@ -904,6 +906,9 @@ jstring jaw_util_utf8_gchar_to_jstring(JNIEnv *env, const gchar *utf8) {
     jstring jstr =
         (*env)->NewString(env, (const jchar *)utf16, (jsize)items_written);
     g_free(utf16);
+    if (jstr == NULL) {
+        jaw_jni_clear_exception(env);
+    }
     return jstr;
 }
 
@@ -912,7 +917,9 @@ jstring jaw_util_utf8_gchar_to_jstring(JNIEnv *env, const gchar *utf8) {
  * @env: JNI environment pointer
  * @jstr: Java string to convert, or NULL
  *
- * Returns: A newly allocated UTF-8 string, or NULL
+ * Returns: A newly allocated UTF-8 string, or NULL. When GetStringChars
+ * fails, its Java exception is cleared, so the caller can make the next JNI
+ * call.
  *
  * Note: The caller is responsible for freeing the returned string using
  * g_free().
@@ -924,6 +931,7 @@ gchar *jaw_util_jstring_to_utf8_gchar(JNIEnv *env, jstring jstr) {
 
     const jchar *utf16 = (*env)->GetStringChars(env, jstr, NULL);
     if (utf16 == NULL) {
+        jaw_jni_clear_exception(env);
         return NULL;
     }
 

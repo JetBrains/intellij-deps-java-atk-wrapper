@@ -223,14 +223,13 @@ static gchar *jaw_hyperlink_get_uri(AtkHyperlink *atk_hyperlink, gint i) {
         return NULL;
     }
 
-    const char *uri = (*jniEnv)->GetStringUTFChars(jniEnv, jstr, NULL);
-    if ((*jniEnv)->ExceptionCheck(jniEnv) || uri == NULL) {
-        jaw_jni_clear_exception(jniEnv);
-        return NULL;
-    }
-
-    gchar *result = g_strdup(uri);
-    (*jniEnv)->ReleaseStringUTFChars(jniEnv, jstr, uri);
+    /*
+     * Not GetStringUTFChars: it returns modified UTF-8, where a character
+     * outside the Basic Multilingual Plane is two encoded surrogates, which is
+     * not valid UTF-8 for ATK and D-Bus.
+     */
+    gchar *result = jaw_util_jstring_to_utf8_gchar(jniEnv, jstr);
+    (*jniEnv)->DeleteLocalRef(jniEnv, jstr);
 
     return result;
 }

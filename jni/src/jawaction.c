@@ -82,10 +82,9 @@ static gboolean jaw_action_init_jni_cache(JNIEnv *jniEnv);
 
 typedef struct _ActionData {
     jobject atk_action;
-    const gchar *localized_name;
-    jstring jstrLocalizedName;
-    const gchar *action_description;
-    jstring jstrActionDescription;
+    /* Allocated by jaw_util_jstring_to_utf8_gchar, freed with g_free. */
+    gchar *localized_name;
+    gchar *action_description;
 } ActionData;
 
 #define JAW_GET_ACTION(action, def_ret)                                        \
@@ -211,32 +210,14 @@ void jaw_action_data_finalize(gpointer p) {
         return;
     }
 
+    g_clear_pointer(&data->localized_name, g_free);
+    g_clear_pointer(&data->action_description, g_free);
+
     JNIEnv *jniEnv = jaw_util_get_jni_env();
 
     if (jniEnv == NULL) {
         g_debug("%s: JNIEnv is NULL in finalize", G_STRFUNC);
     } else {
-        if (data->jstrLocalizedName != NULL) {
-            if (data->localized_name != NULL) {
-                (*jniEnv)->ReleaseStringUTFChars(
-                    jniEnv, data->jstrLocalizedName, data->localized_name);
-                data->localized_name = NULL;
-            }
-            (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrLocalizedName);
-            data->jstrLocalizedName = NULL;
-        }
-
-        if (data->jstrActionDescription != NULL) {
-            if (data->action_description != NULL) {
-                (*jniEnv)->ReleaseStringUTFChars(jniEnv,
-                                                 data->jstrActionDescription,
-                                                 data->action_description);
-                data->action_description = NULL;
-            }
-            (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrActionDescription);
-            data->jstrActionDescription = NULL;
-        }
-
         if (data->atk_action != NULL) {
             (*jniEnv)->DeleteGlobalRef(jniEnv, data->atk_action);
             data->atk_action = NULL;
@@ -362,32 +343,14 @@ static const gchar *jaw_action_get_description(AtkAction *action, gint i) {
         return NULL;
     }
 
-    if (data->jstrActionDescription != NULL) {
-        if (data->action_description != NULL) {
-            (*jniEnv)->ReleaseStringUTFChars(
-                jniEnv, data->jstrActionDescription, data->action_description);
-            data->action_description = NULL;
-        }
-        (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrActionDescription);
-        data->jstrActionDescription = NULL;
-    }
-
-    data->jstrActionDescription = (*jniEnv)->NewGlobalRef(jniEnv, jstr);
-    if (data->jstrActionDescription == NULL) {
-        return NULL;
-    }
-
-    data->action_description =
-        (*jniEnv)->GetStringUTFChars(jniEnv, data->jstrActionDescription, NULL);
-    if ((*jniEnv)->ExceptionCheck(jniEnv) || data->action_description == NULL) {
-        jaw_jni_clear_exception(jniEnv);
-
-        // data->jstrActionDescription != NULL
-        (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrActionDescription);
-        data->jstrActionDescription = NULL;
-
-        return NULL;
-    }
+    /*
+     * Not GetStringUTFChars: it returns modified UTF-8, where a character
+     * outside the Basic Multilingual Plane is two encoded surrogates, which is
+     * not valid UTF-8 for ATK and D-Bus.
+     */
+    g_free(data->action_description);
+    data->action_description = jaw_util_jstring_to_utf8_gchar(jniEnv, jstr);
+    (*jniEnv)->DeleteLocalRef(jniEnv, jstr);
 
     return data->action_description;
 }
@@ -423,7 +386,8 @@ static gboolean jaw_action_set_description(AtkAction *action, gint i,
         return FALSE;
     }
 
-    jstring jdescription = (*jniEnv)->NewStringUTF(jniEnv, description);
+    /* Not NewStringUTF: it takes modified UTF-8. */
+    jstring jdescription = jaw_util_utf8_gchar_to_jstring(jniEnv, description);
     if ((*jniEnv)->ExceptionCheck(jniEnv) || jdescription == NULL) {
         jaw_jni_clear_exception(jniEnv);
         g_debug("%s: Failed to create Java string for description",
@@ -478,30 +442,10 @@ static const gchar *jaw_action_get_localized_name(AtkAction *action, gint i) {
         return NULL;
     }
 
-    if (data->jstrLocalizedName != NULL) {
-        if (data->localized_name != NULL) {
-            (*jniEnv)->ReleaseStringUTFChars(jniEnv, data->jstrLocalizedName,
-                                             data->localized_name);
-            data->localized_name = NULL;
-        }
-        (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrLocalizedName);
-        data->jstrLocalizedName = NULL;
-    }
-    data->jstrLocalizedName = (*jniEnv)->NewGlobalRef(jniEnv, jstr);
-    if (data->jstrLocalizedName == NULL) {
-        return NULL;
-    }
-    data->localized_name =
-        (*jniEnv)->GetStringUTFChars(jniEnv, data->jstrLocalizedName, NULL);
-    if ((*jniEnv)->ExceptionCheck(jniEnv) || data->localized_name == NULL) {
-        jaw_jni_clear_exception(jniEnv);
-
-        // data->jstrLocalizedName != NULL
-        (*jniEnv)->DeleteGlobalRef(jniEnv, data->jstrLocalizedName);
-        data->jstrLocalizedName = NULL;
-
-        return NULL;
-    }
+    /* Not GetStringUTFChars, see jaw_action_get_description. */
+    g_free(data->localized_name);
+    data->localized_name = jaw_util_jstring_to_utf8_gchar(jniEnv, jstr);
+    (*jniEnv)->DeleteLocalRef(jniEnv, jstr);
 
     return data->localized_name;
 }

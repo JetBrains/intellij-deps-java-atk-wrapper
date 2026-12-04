@@ -33,6 +33,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 int jaw_debug = 0;
 FILE *jaw_log_file;
@@ -1728,15 +1729,22 @@ static gboolean key_dispatch_handler(gpointer p) {
     jstring jstr = (jstring)(*jniEnv)->GetObjectField(
         jniEnv, jAtkKeyEvent, cachedWrapperStringFieldID);
     if (jstr != NULL) {
-        event->length = (gint)(*jniEnv)->GetStringLength(jniEnv, jstr);
+        /*
+         * Not GetStringUTFChars: it returns modified UTF-8, where a character
+         * outside the Basic Multilingual Plane is two encoded surrogates. The
+         * AT-SPI bridge sends the string of a key event over D-Bus, which
+         * requires valid UTF-8.
+         */
+        event->string = jaw_util_jstring_to_utf8_gchar(jniEnv, jstr);
 
-        const gchar *tmp_string = (*jniEnv)->GetStringUTFChars(jniEnv, jstr, 0);
-        if (tmp_string != NULL) {
-            event->string = g_strdup(tmp_string);
-            (*jniEnv)->ReleaseStringUTFChars(jniEnv, jstr, tmp_string);
-        } else {
-            jaw_jni_clear_exception(jniEnv);
-        }
+        /*
+         * The length of the string in bytes, as GDK counts it, not the number
+         * of UTF-16 units of the Java string. The string is NULL when it has
+         * no UTF-8 form, an unpaired surrogate; its length is then 0, and the
+         * AT-SPI bridge sends an empty string.
+         */
+        event->length =
+            event->string != NULL ? (gint)strlen(event->string) : 0;
 
         (*jniEnv)->DeleteLocalRef(jniEnv, jstr);
         jstr = NULL;
