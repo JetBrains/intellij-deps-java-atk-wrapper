@@ -61,56 +61,106 @@ make install
 
 ### Tests
 
-`make check` runs the Java unit tests in `wrapper/test/` with JUnit 5. The tests run headless and without
-`libatk-wrapper.so`: they replace the native calls with a recording `NativeBridge`, so they need neither a display
-nor an AT-SPI bus. On the first run, the target downloads `junit-platform-console-standalone` from Maven Central
-into `test-lib/` and verifies its SHA-256. To use a local copy instead:
+The project has four test suites. `make check` runs both unit test suites. The AT-SPI integration tests and the Orca
+speech tests have separate targets because they require an X server and a session bus, which `tests/atspi/run.sh`
+starts.
 
-```bash
-make check JUNIT_CONSOLE_JAR=/path/to/junit-platform-console-standalone-1.14.4.jar
-```
+| Command | Suite | Requirements | Report |
+|---|---|---|---|
+| `make check` | Java unit tests, `wrapper/test/` | Java; any OS | `TEST-junit-*.xml` |
+| | Native unit tests, `jni/tests/` | Linux, ATK, `libjvm.so` | `TEST-native-<program>.xml` |
+| `make check-atspi` | AT-SPI integration tests, `tests/atspi/` | Linux; packages listed in `tests/atspi/run.sh` | `TEST-atspi.xml` |
+| `make check-orca` | Orca speech tests, `tests/atspi/test_orca.py` | Same as `check-atspi`, plus `orca` | `TEST-atspi-orca.xml` |
 
-`MAVEN_REPOSITORY_URL=<url>` downloads the jar from a Maven mirror instead; the SHA-256 check still applies.
-JUnit XML reports go to `test-reports/`, or to `JUNIT_REPORTS_DIR=<dir>`; `make check` and `make clean` remove only
-the `TEST-*.xml` files of the tests there. A relative `<dir>` is relative to the top build directory. `configure`
-takes these variables from the environment, and `make check` also accepts them on the command line.
+Reports are written to `test-reports/` in the top build directory. `JUNIT_REPORTS_DIR=<dir>` overrides the location;
+a relative path is resolved against the top build directory. `make check` and `make clean` delete only test reports
+from that directory; other files are left in place.
 
-The download needs `curl` and `sha256sum` (or `shasum`). `configure --enable-java-tests=auto`, the default, turns the
-tests off with a warning when neither they nor `JUNIT_CONSOLE_JAR` are available; `--enable-java-tests=yes` makes this
-an error, and `--disable-java-tests` turns the tests off, for example in an offline package build.
+#### Java unit tests
 
-`make check` also runs the native unit tests in `jni/tests/` with GLib testing. A test program embeds a headless JVM,
-loads `libatk-wrapper.so` into it and checks the ATK objects that the native layer builds for Swing components: their
-names, roles, states and parents, as the AT-SPI bridge reads them. The calls between C and Java are real JNI calls;
-the AT-SPI bridge is never loaded, so the tests need no display and no AT-SPI bus. They need Linux, ATK and
-`libjvm.so`, which `configure` looks for in `JAVA_HOME/lib/server`; `JVM_LIBDIR=<dir>` points it elsewhere.
-`--enable-native-tests=auto`, the default, turns the tests off with a warning when one of them is missing, for
-example on macOS; `--enable-native-tests=yes` makes this an error, and `--disable-native-tests` turns them off. Each
-test program writes `TEST-native-<program>.xml` next to the Java reports. `JAW_TEST_JVM_OPTIONS` adds JVM options to
-a run.
+The Java unit tests cover the Java layer and use JUnit 5. They run headless and do not load `libatk-wrapper.so`: a
+recording `NativeBridge` replaces the native calls, so no display or AT-SPI bus is required.
 
-The test JVM always runs with `-Xcheck:jni`, so the tests also check how the native layer uses JNI. A message of the
-JNI checks fails the test that caused it and is in the log of that test; `make check JAW_TEST_JNI_WARNINGS=report`
-only reports it, for example with a JDK whose own native code prints such messages.
+On the first run, `make check` downloads `junit-platform-console-standalone` from Maven Central to `test-lib/` and
+verifies its SHA-256 checksum. The download requires `curl` and `sha256sum` (or `shasum`). Two variables control
+where JUnit comes from:
+
+- `JUNIT_CONSOLE_JAR=<path>` uses a local jar; nothing is downloaded:
+
+  ```bash
+  make check JUNIT_CONSOLE_JAR=/path/to/junit-platform-console-standalone-1.14.4.jar
+  ```
+
+- `MAVEN_REPOSITORY_URL=<url>` downloads the jar from a Maven mirror. The SHA-256 checksum is still verified.
+
+`configure` reads `JUNIT_CONSOLE_JAR`, `MAVEN_REPOSITORY_URL` and `JUNIT_REPORTS_DIR` from the environment. They can
+also be passed on the `make check` command line.
+
+#### Native unit tests
+
+Each native test program embeds a headless JVM, loads `libatk-wrapper.so` into it and verifies the ATK objects that
+the native layer creates for Swing components (names, roles, states and parents) as the AT-SPI bridge reads them.
+Calls between C and Java are real JNI calls. The AT-SPI bridge is not loaded, so no display or AT-SPI bus is
+required.
+
+- `configure` searches for `libjvm.so` in `JAVA_HOME/lib/server`. `JVM_LIBDIR=<dir>` specifies another directory.
+- The test JVM always runs with `-Xcheck:jni`, so the tests also validate JNI usage in the native layer. A JNI check
+  message fails the test that triggered it and is written to the log of that test. With
+  `make check JAW_TEST_JNI_WARNINGS=report`, such a message is only reported, for example with a JDK whose own
+  native code prints these messages.
+- `JAW_TEST_JVM_OPTIONS` passes additional options to the test JVM.
+
+#### Enabling and disabling the unit tests
+
+| `configure` option | Java unit tests | Native unit tests |
+|---|---|---|
+| `--enable-java-tests=auto`, `--enable-native-tests=auto` (default) | Disabled with a warning if `JUNIT_CONSOLE_JAR` is not set and `curl` and `sha256sum` are not available to download JUnit | Disabled with a warning if Linux, ATK or `libjvm.so` is missing, as on macOS |
+| `--enable-java-tests=yes`, `--enable-native-tests=yes` | `configure` fails in that case | `configure` fails in that case |
+| `--disable-java-tests`, `--disable-native-tests` | Disabled, for example for an offline package build | Disabled |
+
+`make check` prints `Skipping` for a disabled suite. A skipped suite has not passed.
+
+#### Sanitizers
 
 `configure --enable-sanitizers` builds the native library and the test programs with AddressSanitizer and
-UndefinedBehaviorSanitizer, and `make check` then fails on a memory error or on undefined behavior in the native
-layer. Such a build is for tests only: build it in a separate copy of the sources, and never install or package its
-library. Leak detection is off, because the JVM never frees much of its memory.
+UndefinedBehaviorSanitizer. `make check` then fails on memory errors and undefined behavior in the native layer.
+Leak detection is disabled because the JVM never frees much of its memory.
 
-`make check-atspi` runs the AT-SPI integration tests in `tests/atspi/`, which `make check` does not run. They start a
-Swing application with the wrapper as its assistive technology and check it with libatspi, as a screen reader sees
-it: that the application and its window reach the AT-SPI desktop, and that window events arrive over the bus. They
-cover only what the unit tests cannot: the start of the wrapper in an application, real window and focus events, the
-calls between the GLib thread and the EDT, and the delivery over D-Bus. `tests/atspi/run.sh` starts an X server, a
-session bus and a window manager for each run and lists the packages it needs; the report is
-`TEST-atspi.xml` next to the other reports, and the logs of a run are in `tests/atspi/logs/`.
+A sanitizer build is intended for testing only. Build it in a separate copy of the sources; do not install or
+package the resulting library.
 
-`make check-orca` runs the tests of what Orca says, `tests/atspi/test_orca.py`. They start Orca next to the
-application of the AT-SPI tests, press keys and read the phrases of Orca from its debug log, so they need no audio;
-they need the package `orca` in addition. The module that reads the log relies on Orca 3.36 to 50. The report is
-`TEST-atspi-orca.xml`, and the logs are in `tests/atspi/logs-orca/`. What these tests do not cover stays a manual
-check with a screen reader.
+#### AT-SPI integration tests
+
+The AT-SPI integration tests start a Swing application with the wrapper as its assistive technology and inspect it
+through libatspi, as a screen reader does. They verify that the application and its window are registered on the
+AT-SPI desktop and that window events are delivered over the bus. Their scope is limited to what the unit tests
+cannot observe:
+
+- wrapper startup in an application;
+- real window and focus events;
+- calls between the GLib thread and the EDT;
+- delivery over D-Bus.
+
+`tests/atspi/run.sh` starts a dedicated X server, session bus and window manager for each run, so the tests do not
+use the desktop session. The required packages are listed in the script header. On Ubuntu:
+
+```bash
+sudo apt install xvfb xauth dbus at-spi2-core gir1.2-atspi-2.0 python3-gi python3-pytest openbox x11-utils
+```
+
+Run logs are written to `tests/atspi/logs/`.
+
+#### Orca speech tests
+
+The Orca speech tests start Orca alongside the test application of the AT-SPI tests, send key presses and read the
+phrases Orca produces from its debug log; no audio is required. They require the `orca` package in addition to the
+requirements of the AT-SPI tests. The log parser is written against Orca 3.36, 49 and 50.
+
+Orca does not start while another Orca instance of the same user is running. `make check-orca` therefore fails at
+startup if Orca is active in the desktop session.
+
+Run logs are written to `tests/atspi/logs-orca/`. Behavior not covered by these tests must still be verified
+manually with a screen reader.
 
 ## Upstream Project
 
