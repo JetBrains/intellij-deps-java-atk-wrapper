@@ -61,6 +61,12 @@ static gint jaw_hypertext_get_link_index(AtkHypertext *hypertext,
 
 typedef struct _HypertextData {
     jobject atk_hypertext;
+    /*
+     * The JawHyperlink of each link index, which this table keeps one reference
+     * to. jaw_hypertext_get_link returns its link without a reference of the
+     * caller, so the table owns the links it returns.
+     */
+    GHashTable *links;
 } HypertextData;
 
 #define JAW_GET_HYPERTEXT(hypertext, def_ret)                                  \
@@ -147,6 +153,9 @@ gpointer jaw_hypertext_data_init(jobject ac) {
         return NULL;
     }
 
+    data->links = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL,
+                                        g_object_unref);
+
     (*jniEnv)->PopLocalFrame(jniEnv, NULL);
 
     return data;
@@ -174,6 +183,9 @@ void jaw_hypertext_data_finalize(gpointer p) {
         return;
     }
 
+    /* Releases the links; their finalize deletes their global references. */
+    g_clear_pointer(&data->links, g_hash_table_destroy);
+
     JNIEnv *jniEnv = jaw_util_get_jni_env();
 
     if (jniEnv == NULL) {
@@ -195,6 +207,12 @@ void jaw_hypertext_data_finalize(gpointer p) {
  *
  * Gets the link in this hypertext document at index
  * @link_index
+ *
+ * The links table of the hypertext owns the returned link. It keeps the link
+ * of an index while the Java layer returns the same AtkHyperlink for it, which
+ * it does for the same Swing link, so repeated calls return one object and
+ * create no new one. A new Java link for the index, after a change of the
+ * document, replaces the old link and releases it.
  *
  * Invoked from GLib main loop; no Push/PopLocalFrame/DeleteLocalRef needed.
  *
@@ -224,17 +242,42 @@ static AtkHyperlink *jaw_hypertext_get_link(AtkHypertext *hypertext,
         jaw_jni_clear_exception(jniEnv);
         g_debug("%s: Failed to create jhyperlink using get_link method",
                   G_STRFUNC);
+        /* The index has no link now, so the table lets go of the one it had. */
+        g_hash_table_remove(data->links, GINT_TO_POINTER(link_index));
         return NULL;
     }
 
+    JawHyperlink *cached =
+        g_hash_table_lookup(data->links, GINT_TO_POINTER(link_index));
+    if (cached != NULL &&
+        (*jniEnv)->IsSameObject(jniEnv, cached->jhyperlink, jhyperlink)) {
+        (*jniEnv)->DeleteLocalRef(jniEnv, jhyperlink);
+        return ATK_HYPERLINK(cached);
+    }
+
     JawHyperlink *jaw_hyperlink = jaw_hyperlink_new(jhyperlink);
+    (*jniEnv)->DeleteLocalRef(jniEnv, jhyperlink);
     if (jaw_hyperlink == NULL) {
         g_debug("%s: Failed to create JawHyperlink object for link_index %d",
                   G_STRFUNC, link_index);
         return NULL;
     }
 
+    /* Replaces the link of the index, if any, and releases it. */
+    g_hash_table_insert(data->links, GINT_TO_POINTER(link_index),
+                        jaw_hyperlink);
+
     return ATK_HYPERLINK(jaw_hyperlink);
+}
+
+/*
+ * A GHRFunc for the links table: TRUE for a link whose index is not below the
+ * link count in @count.
+ */
+static gboolean link_index_is_not_below(gpointer index, gpointer link,
+                                        gpointer count) {
+    (void)link;
+    return GPOINTER_TO_INT(index) >= GPOINTER_TO_INT(count);
 }
 
 /**
@@ -269,6 +312,15 @@ static gint jaw_hypertext_get_n_links(AtkHypertext *hypertext) {
         jaw_jni_clear_exception(jniEnv);
         return 0;
     }
+
+    /*
+     * jaw_hypertext_get_link replaces the link of an index only when the index
+     * is read again, and nobody reads an index beyond the count. The links of
+     * the indexes that the text no longer has are released here, or they would
+     * stay until the hypertext goes.
+     */
+    g_hash_table_foreach_remove(data->links, link_index_is_not_below,
+                                GINT_TO_POINTER(ret));
 
     return ret;
 }

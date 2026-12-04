@@ -25,6 +25,8 @@ import javax.accessibility.AccessibleHypertext;
 import javax.accessibility.AccessibleText;
 import java.awt.EventQueue;
 import java.lang.ref.WeakReference;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * The ATK Hypertext interface implementation for Java accessibility.
@@ -37,6 +39,13 @@ import java.lang.ref.WeakReference;
 public class AtkHypertext extends AtkText {
 
     private final WeakReference<AccessibleHypertext> accessibleHypertextRef;
+
+    /**
+     * The {@link AtkHyperlink} of each Swing link that {@link #get_link} returned, used only on the EDT. The native
+     * layer keeps the ATK object of a link while {@code get_link} returns the same Java object for its index, so a
+     * link has one ATK object. A link refers to its Swing link weakly, so the map does not keep a key alive.
+     */
+    private final Map<AccessibleHyperlink, AtkHyperlink> links = new WeakHashMap<>();
 
     private AtkHypertext(AccessibleContext ac) {
         super(ac);
@@ -75,7 +84,8 @@ public class AtkHypertext extends AtkText {
      * Called from native code via JNI.
      *
      * @param linkIndex an integer specifying the desired link (zero-based)
-     * @return the AtkHyperlink at the specified index, or null if not available
+     * @return the AtkHyperlink at the specified index, the same object for the same Swing link, or null if not
+     * available
      */
     private AtkHyperlink get_link(int linkIndex) {
         if (accessibleHypertextRef == null) {
@@ -88,10 +98,10 @@ public class AtkHypertext extends AtkText {
 
         return AtkUtil.invokeInSwingAndWait(() -> {
             AccessibleHyperlink link = accessibleHypertext.getLink(linkIndex);
-            if (link != null) {
-                return AtkHyperlink.createAtkHyperlink(link, accessibleHypertext);
+            if (link == null) {
+                return null;
             }
-            return null;
+            return links.computeIfAbsent(link, l -> AtkHyperlink.createAtkHyperlink(l, accessibleHypertext));
         }, null);
     }
 
