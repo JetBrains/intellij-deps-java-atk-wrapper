@@ -108,6 +108,11 @@ public class AtkWrapper {
     // The typed character of that press is not sent. Used only on the EDT.
     private static WeakReference<KeyEvent> pressAwaitingTypedRef = null;
 
+    // The high surrogate of the typed event right before, when that event was not sent because a character outside
+    // the BMP comes as two typed events, see sendTypedCharacter; else 0. Any other key event forgets it. Used only
+    // on the EDT.
+    private static char typedHighSurrogate = 0;
+
     // Whether an AtkWrapper registered the AWT listener, which sends the release of a reported press.
     private static volatile boolean keyListenerRegistered = false;
 
@@ -1202,6 +1207,7 @@ public class AtkWrapper {
         TextSnapshot.forget();
         sentKeyPresses.clear();
         pressAwaitingTypedRef = null;
+        typedHighSurrogate = 0;
         oldSourceContextRef = null;
         savedSourceContextRef = null;
         oldPaneContextRef = null;
@@ -1509,6 +1515,8 @@ public class AtkWrapper {
      */
     static void sendKeyEvent(KeyEvent e) {
         noteKeyPress(e);
+        char highSurrogate = typedHighSurrogate;
+        typedHighSurrogate = 0;
         switch (e.getID()) {
             case KeyEvent.KEY_PRESSED:
                 if (sentKeyPresses.contains(e)) {
@@ -1524,7 +1532,7 @@ public class AtkWrapper {
                 KeyEvent press = dereference(pressAwaitingTypedRef);
                 pressAwaitingTypedRef = null;
                 if (press == null || press.getKeyChar() != e.getKeyChar()) {
-                    nativeBridge.dispatchKeyEvent(new AtkKeyEvent(e));
+                    sendTypedCharacter(e, highSurrogate);
                 }
                 break;
             default:
@@ -1538,10 +1546,34 @@ public class AtkWrapper {
     }
 
     /**
+     * Sends a typed character whose press was not sent. {@code highSurrogate} is the character of the typed event
+     * right before this one if it was a high surrogate, else 0.
+     *
+     * <p>A character outside the BMP comes as two typed events, one for each of its surrogates: {@code KeyEvent}
+     * has a {@code char}, and AWT sends the text that an input method commits to a component without input method
+     * support {@code char} by {@code char}. The two events are one key press of the character for the assistive
+     * technology, sent with the second one. A surrogate alone is not a character: it has no keysym and no UTF-8
+     * form, so it is not sent.
+     */
+    private static void sendTypedCharacter(KeyEvent e, char highSurrogate) {
+        char typed = e.getKeyChar();
+        if (Character.isHighSurrogate(typed)) {
+            typedHighSurrogate = typed;
+        } else if (Character.isLowSurrogate(typed)) {
+            if (highSurrogate != 0) {
+                nativeBridge.dispatchKeyEvent(new AtkKeyEvent(e, Character.toCodePoint(highSurrogate, typed)));
+            }
+        } else {
+            nativeBridge.dispatchKeyEvent(new AtkKeyEvent(e));
+        }
+    }
+
+    /**
      * Sends a key press to the native layer and remembers it: the other path of key events does not send it
      * again, and its typed character is not sent.
      */
     private static void sendKeyPress(KeyEvent e) {
+        typedHighSurrogate = 0;
         sentKeyPresses.add(e);
         pressAwaitingTypedRef = new WeakReference<>(e);
         nativeBridge.dispatchKeyEvent(new AtkKeyEvent(e));
