@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.event.KeyEvent;
+import java.lang.reflect.Field;
 import javax.swing.JLabel;
 import org.junit.jupiter.api.Test;
 
@@ -295,6 +296,82 @@ class KeyEventTest extends AtkTestBase {
 
         listenerGets(press);
         assertEquals(1, bridge.calls("dispatchKeyEvent").size());
+    }
+
+    // IJPL-264051
+
+    /**
+     * Checks: the key press of a typed character that has a keysym from the time before Unicode reaches the native
+     * layer with that keysym: "ж" with {@code Cyrillic_zhe}, "α" with {@code Greek_alpha}, "ą" with {@code aogonek},
+     * "€" with {@code EuroSign} and "—" with {@code emdash}. The string of the event is the character.
+     * <p>
+     * Why (wrapper, ATK, Orca): the {@code keyval} of an ATK key event is a keysym of X11. Only a Latin-1 character
+     * is its own keysym; the wrapper used the code point of every character, which names another symbol or none
+     * from 0x100 on. A keyboard layout of X11 names the old keysyms, so an application of GTK reports them, and
+     * {@code gdk_unicode_to_keyval} gives them for a character; the wrapper gives the same ones, see
+     * {@code UnicodeKeysyms}. An assistive technology compares with them: {@code src/orca/input_event.py} of Orca
+     * (main, December 2026) tells a punctuation key by its keysym, with {@code Gdk.KEY_EuroSign} among them. The
+     * keysym 0x01000000 plus the code point means the same character to {@code gdk_keyval_to_unicode}, but it is
+     * another number and has another name.
+     */
+    @Test
+    void typedCharacterWithAnOldKeysymHasThatKeysym() throws Exception {
+        assertKeysymOfTypedCharacter(0x6d6, '\u0436', KeyEvent.getExtendedKeyCodeForChar('\u0436'));
+        assertKeysymOfTypedCharacter(0x7e1, '\u03B1', KeyEvent.getExtendedKeyCodeForChar('\u03B1'));
+        assertKeysymOfTypedCharacter(0x1b1, '\u0105', KeyEvent.VK_A);
+        // The key codes of "E" and of "-", not VK_EURO_SIGN, which GNOMEKeyMapping maps by itself.
+        assertKeysymOfTypedCharacter(0x20ac, '\u20AC', KeyEvent.VK_E);
+        assertKeysymOfTypedCharacter(0xaa9, '\u2014', KeyEvent.VK_MINUS);
+    }
+
+    /**
+     * Checks: the key press of a typed character without a keysym from the time before Unicode, such as a Chinese
+     * character, reaches the native layer with the keysym 0x01000000 plus its code point.
+     * <p>
+     * Why (wrapper, ATK): X11 gives every character from U+0100 on this keysym, and
+     * {@code gdk_unicode_to_keyval} returns it for a character that its table does not have. The code point alone,
+     * which the wrapper used, is no keysym of the character.
+     */
+    @Test
+    void typedCharacterWithoutAnOldKeysymHasItsUnicodeKeysym() throws Exception {
+        assertKeysymOfTypedCharacter(0x01004E2D, '\u4E2D', KeyEvent.VK_UNDEFINED);
+        assertKeysymOfTypedCharacter(0x010004C2, '\u04C2', KeyEvent.VK_UNDEFINED);
+    }
+
+    /**
+     * Checks: the key press of a typed Latin-1 letter, ASCII or not, reaches the native layer with the code point
+     * of the letter as its keysym.
+     * <p>
+     * Why (wrapper, ATK): a Latin-1 character is its own keysym, so no other keysym must replace it: GDK knows "a"
+     * as 0x61 and "é" as 0xE9.
+     */
+    @Test
+    void typedLatin1LetterIsItsOwnKeysym() throws Exception {
+        assertKeysymOfTypedCharacter('a', 'a', KeyEvent.VK_A);
+        assertKeysymOfTypedCharacter(0xE9, '\u00E9', KeyEvent.getExtendedKeyCodeForChar('\u00E9'));
+    }
+
+    /** Sends the press of a key that types {@code character} and checks its keysym and its string. */
+    private void assertKeysymOfTypedCharacter(int keysym, char character, int keyCode) throws Exception {
+        bridge.clear();
+        listenerGets(keyEvent(KeyEvent.KEY_PRESSED, keyCode, character));
+
+        AtkKeyEvent sent = sentKeyEvent();
+        assertEquals(keysym, field(sent, "keyval"), "keyval of " + character);
+        assertEquals(String.valueOf(character), field(sent, "string"), "string of " + character);
+    }
+
+    /** The only key event that reached the native layer. */
+    private AtkKeyEvent sentKeyEvent() {
+        assertEquals(1, bridge.calls("dispatchKeyEvent").size());
+        return (AtkKeyEvent) bridge.calls("dispatchKeyEvent").get(0).args().get(0);
+    }
+
+    /** A field of {@code AtkKeyEvent} that the native layer reads through JNI. */
+    private static Object field(AtkKeyEvent event, String name) throws Exception {
+        Field field = AtkKeyEvent.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(event);
     }
 
     private static KeyEvent keyEvent(int id, int keyCode, char keyChar) throws Exception {
