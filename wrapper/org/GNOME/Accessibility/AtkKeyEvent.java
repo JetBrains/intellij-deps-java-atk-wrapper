@@ -104,6 +104,15 @@ public class AtkKeyEvent {
     private final long timestamp;
 
     public AtkKeyEvent(KeyEvent e) {
+        this(e, e.getKeyChar());
+    }
+
+    /**
+     * Creates the key event of {@code e} with {@code character} as its character: the character of {@code e}, or
+     * the code point of a character outside the BMP that {@code e} and the event before it typed as its two
+     * surrogates.
+     */
+    AtkKeyEvent(KeyEvent e, int character) {
         //type
         switch (e.getID()) {
             case KeyEvent.KEY_PRESSED:
@@ -126,11 +135,10 @@ public class AtkKeyEvent {
         isAltGrKeyDown = (modifierMask & InputEvent.ALT_GRAPH_DOWN_MASK) != 0;
 
         GNOMEKeyMapping.GNOMEKeyInfo keyInfo = GNOMEKeyMapping.getKey(e);
-        char keyChar = e.getKeyChar();
         if (keyInfo == null && !isCtrlKeyDown) {
             // The control character of a special key in an event without the code of that key: the typed character
             // of Enter or BackSpace whose press did not reach the native layer. It is that key.
-            keyInfo = GNOMEKeyMapping.getKeyThatTypes(keyChar);
+            keyInfo = GNOMEKeyMapping.getKeyThatTypes(character);
         }
 
         int tempKeyval;
@@ -138,14 +146,14 @@ public class AtkKeyEvent {
         if (keyInfo != null) {
             tempKeyval = keyInfo.gdkKeyCode();
             tempString = keyInfo.gdkKeyString();
-        } else if (keyChar == KeyEvent.CHAR_UNDEFINED) {
+        } else if (character == KeyEvent.CHAR_UNDEFINED) {
             tempKeyval = 0;
             tempString = KeyEvent.getKeyText(e.getKeyCode());
         } else {
-            tempKeyval = isCtrlKeyDown && keyChar < 0x20
-                    ? keysymOfKeyWithControl(keyChar, isShiftKeyDown)
-                    : keysymOf(keyChar);
-            tempString = String.valueOf(keyChar);
+            tempKeyval = isCtrlKeyDown && character < 0x20
+                    ? keysymOfKeyWithControl(character, isShiftKeyDown)
+                    : keysymOf(character);
+            tempString = Character.toString(character);
         }
 
         // ATK keycode should be the raw X11 hardware scancode, which Java does not expose.
@@ -172,17 +180,17 @@ public class AtkKeyEvent {
      * another symbol or none there. A control character and a surrogate are not characters of a key and have no
      * keysym: the keysyms of Latin-1 are 0x20 to 0x7e and 0xa0 to 0xff.
      */
-    private static int keysymOf(char keyChar) {
-        if (keyChar < 0x20 || (keyChar >= 0x7f && keyChar < 0xa0)) {
+    private static int keysymOf(int character) {
+        if (character < 0x20 || (character >= 0x7f && character < 0xa0)) {
             return 0;
         }
-        if (keyChar < 0x100) {
-            return keyChar;
+        if (character < 0x100) {
+            return character;
         }
-        if (Character.isSurrogate(keyChar)) {
+        if (character >= Character.MIN_SURROGATE && character <= Character.MAX_SURROGATE) {
             return 0;
         }
-        return UnicodeKeysyms.keysymOf(keyChar);
+        return UnicodeKeysyms.keysymOf(character);
     }
 
     /*
@@ -191,7 +199,7 @@ public class AtkKeyEvent {
      * character and 0x1f), so Control with "a" comes with U+0001. GDK reports the keysym of the key in that case,
      * "a", or "A" with Shift, and an assistive technology knows the shortcut by it.
      */
-    private static int keysymOfKeyWithControl(char keyChar, boolean isShiftKeyDown) {
+    private static int keysymOfKeyWithControl(int keyChar, boolean isShiftKeyDown) {
         char key = (char) (keyChar + 0x40);
         if (key >= 'A' && key <= 'Z' && !isShiftKeyDown) {
             return Character.toLowerCase(key);
@@ -223,14 +231,14 @@ class GNOMEKeyMapping {
      * Returns the special key that types the control character {@code keyChar}, or null: BackSpace, Tab, Enter,
      * Escape or Delete. The codes of these keys are their characters.
      */
-    static GNOMEKeyInfo getKeyThatTypes(char keyChar) {
+    static GNOMEKeyInfo getKeyThatTypes(int keyChar) {
         switch (keyChar) {
             case KeyEvent.VK_BACK_SPACE:
             case KeyEvent.VK_TAB:
             case KeyEvent.VK_ENTER:
             case KeyEvent.VK_ESCAPE:
             case KeyEvent.VK_DELETE:
-                return keyMap.get((int) keyChar);
+                return keyMap.get(keyChar);
             case '\r':
                 return keyMap.get(KeyEvent.VK_ENTER);
             default:
