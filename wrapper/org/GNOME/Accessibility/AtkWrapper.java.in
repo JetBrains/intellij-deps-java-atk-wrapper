@@ -66,6 +66,10 @@ public class AtkWrapper {
     // its name changes when the model puts another element there.
     private static String lastActiveDescendantName = null;
 
+    // Whether the assistive technology got lastActiveDescendant in an event and no presentation of its list
+    // followed. The assistive technology then has the object of lastActiveDescendant in focus. Used only on the EDT.
+    private static boolean activeDescendantInFocus = false;
+
     // Whether the user pressed a key after the last change of the focus, after the last presentation of the
     // content of a list and after the last change of the selection of a focused list. A list is presented again
     // only after a key, not when it fills itself. Used only on the EDT.
@@ -249,6 +253,7 @@ public class AtkWrapper {
         AtkWrapperDisposer.getInstance().addRecord(childContext);
         lastActiveDescendant = childContext;
         lastActiveDescendantName = childName;
+        activeDescendantInFocus = false;
 
         if (listAwaitingPresentation == sourceContext) {
             // The presentation of the list that waits for the end of this event says the selected item.
@@ -256,6 +261,41 @@ public class AtkWrapper {
         }
 
         nativeBridge.emitSignal(sourceContext, AtkSignal.OBJECT_ACTIVE_DESCENDANT_CHANGED, new Object[] { childContext });
+        activeDescendantInFocus = true;
+    }
+
+    /**
+     * Returns the context that stands for {@code child} in ATK: the active descendant that the assistive
+     * technology has in focus when it is the same row of the same list with the name that it had at the report,
+     * and {@code child} itself otherwise.
+     *
+     * <p>A JList makes a new AccessibleContext for a row each time it is asked, and each context gets an ATK
+     * object of its own. Orca asks for the selected child after {@code object:selection-changed}. Orca 47 and
+     * later compare objects by identity, so a new object of the row in focus is a new focus: Orca stops its
+     * speech and says the row again.
+     *
+     * <p>A row with a new name stays a new object, see {@link #isSameChildWithNewName}. So does each row after
+     * {@link #presentList}, which needs a new object to make Orca say the row. Must run on the EDT.
+     */
+    static AccessibleContext reportedContextOf(AccessibleContext child) {
+        AccessibleContext reported = lastActiveDescendant;
+        if (!activeDescendantInFocus || reported == null || child == null || reported == child) {
+            return child;
+        }
+        Accessible parent = child.getAccessibleParent();
+        if (parent == null || parent != reported.getAccessibleParent()) {
+            return child;
+        }
+        AccessibleContext parentContext = parent.getAccessibleContext();
+        if (parentContext == null || parentContext.getAccessibleRole() != AccessibleRole.LIST) {
+            return child;
+        }
+        if (reported.getAccessibleIndexInParent() != child.getAccessibleIndexInParent()
+                || reported.getAccessibleRole() != child.getAccessibleRole()
+                || !Objects.equals(lastActiveDescendantName, child.getAccessibleName())) {
+            return child;
+        }
+        return reported;
     }
 
     /**
@@ -384,6 +424,8 @@ public class AtkWrapper {
         }
 
         AtkWrapperDisposer.getInstance().addRecord(listContext);
+        // The focus event must give Orca a new object of the selected row, see reportedContextOf.
+        activeDescendantInFocus = false;
         nativeBridge.focusNotify(listContext);
         nativeBridge.emitSignal(listContext, AtkSignal.OBJECT_ACTIVE_DESCENDANT_CHANGED, new Object[] { listContext });
     }
@@ -1213,6 +1255,7 @@ public class AtkWrapper {
         oldPaneContextRef = null;
         lastActiveDescendant = null;
         lastActiveDescendantName = null;
+        activeDescendantInFocus = false;
         keyPressAwaitingListPresentation = false;
         cancelListPresentation();
         listModelChangeCount = 0;
@@ -1349,6 +1392,7 @@ public class AtkWrapper {
             oldSourceContextRef = referenceOf(eventSourceContext);
             lastActiveDescendant = null;
             lastActiveDescendantName = null;
+            activeDescendantInFocus = false;
             keyPressAwaitingListPresentation = false;
             cancelListPresentation();
             AccessibleRole role = eventSourceContext.getAccessibleRole();
