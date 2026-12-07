@@ -19,6 +19,7 @@
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.Frame;
 import java.awt.KeyboardFocusManager;
 import java.awt.Toolkit;
@@ -114,6 +115,15 @@ public final class AtspiTestApp {
     static final String QUESTION_ONE_BUTTON = "Answer one";
     static final String QUESTION_TWO_TITLE = "Question two";
     static final String QUESTION_TWO_BUTTON = "Answer two";
+
+    /**
+     * The dialog of a group, see {@link #groupDialog}: the button of the test window that opens it, its title,
+     * and the name of its panel, which has the focus when the dialog opens. No name is a part of another name of
+     * the application.
+     */
+    static final String SHOW_GROUP_BUTTON = "Show group";
+    static final String GROUP_DIALOG_TITLE = "Product";
+    static final String GROUP_PANEL_NAME = "Import choices";
 
     /**
      * The button of the test window that sends two announcements for the assistive technology, see
@@ -226,6 +236,12 @@ public final class AtspiTestApp {
             JButton askTwoQuestionsButton = new JButton(ASK_TWO_QUESTIONS_BUTTON);
             askTwoQuestionsButton.addActionListener(event -> askTwoQuestions(frame));
             panel.add(askTwoQuestionsButton);
+
+            // Opens the dialog of a group, for the test of a panel with the focus in test_orca.py. The test gives
+            // it the focus itself, as it does for the button above.
+            JButton showGroupButton = new JButton(SHOW_GROUP_BUTTON);
+            showGroupButton.addActionListener(event -> groupDialog(frame).setVisible(true));
+            panel.add(showGroupButton);
 
             // Sends two announcements, for the announcement test of test_atspi.py. The test gives it the focus
             // itself, as it does for the button above.
@@ -450,6 +466,28 @@ public final class AtspiTestApp {
         JButton button = new JButton(buttonText);
         button.addActionListener(event -> dialog.dispose());
         dialog.add(button);
+        dialog.getRootPane().registerKeyboardAction(event -> dialog.dispose(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.pack();
+        dialog.setLocationRelativeTo(owner);
+        return dialog;
+    }
+
+    /**
+     * Builds a modal dialog with one named panel, which has the focus when the dialog opens. The key Escape
+     * closes it.
+     * <p>
+     * This is a dialog that gives the focus to a group of controls before the controls exist, as a toolbar that
+     * makes its buttons later.
+     */
+    private static JDialog groupDialog(Frame owner) {
+        JDialog dialog = new JDialog(owner, GROUP_DIALOG_TITLE, true);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JPanel group = new JPanel();
+        group.getAccessibleContext().setAccessibleName(GROUP_PANEL_NAME);
+        group.setFocusable(true);
+        group.setPreferredSize(new Dimension(240, 80));
+        dialog.add(group);
         dialog.getRootPane().registerKeyboardAction(event -> dialog.dispose(),
                 KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         dialog.pack();

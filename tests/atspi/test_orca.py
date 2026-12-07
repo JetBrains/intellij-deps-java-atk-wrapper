@@ -89,6 +89,12 @@ QUESTION_ONE_BUTTON_NAME = "Answer one"
 QUESTION_TWO_NAME = "Question two"
 QUESTION_TWO_BUTTON_NAME = "Answer two"
 
+# The dialog of a group of AtspiTestApp, see SHOW_GROUP_BUTTON and the constants below it there: the button of
+# the window that opens the dialog, the title of the dialog, and the name of its panel, which has the focus.
+SHOW_GROUP_NAME = "Show group"
+GROUP_DIALOG_NAME = "Product"
+GROUP_PANEL_NAME = "Import choices"
+
 # The two text fields of AtspiTestApp, see PLAIN_TEXT_FIELD_NAME and EDITOR_TEXT_FIELD_NAME there: Swing erases a
 # character of the first one itself, the application erases a character of the second one in a
 # KeyEventDispatcher, as an application that handles its own shortcuts does. Each test puts the text FIELD_TEXT
@@ -433,6 +439,39 @@ def test_orca_announces_dialog_that_follows_another_dialog(app, journal, orca):
             )
     finally:
         _close_question_dialogs(app, journal)
+
+
+def test_orca_says_name_of_panel_that_has_focus_when_dialog_opens(app, journal, orca):
+    """Checks: when a dialog opens with the focus on a named panel, Orca says the title of the dialog and the
+    name of the panel.
+
+    Why (Swing, Orca, wrapper): each Swing window has a root pane between the window and its content. Orca 50
+    says the containers between the old focus and the new one, and it takes a container without a name for one
+    of them unless the container is a panel. For a root pane it made an empty phrase, and `_generate_panel`
+    leaves out the name of the panel when a phrase of a container is there, also an empty one. So Orca said
+    the title of the dialog and nothing for the panel (IJPL-264112). The wrapper now reports a root pane as a
+    panel. The native tests check the role; only here Orca itself decides what it says.
+    """
+    button = wait_for(
+        lambda: find_descendant(app.frame, SHOW_GROUP_NAME),
+        "setup: the button '%s' below the frame" % SHOW_GROUP_NAME,
+        journal=journal,
+    )
+    give_focus(button, SHOW_GROUP_NAME, journal)
+    # Orca says the focus change of the setup late. The dialog opens when Orca is done with it.
+    orca.wait_until_quiet()
+    speech_before = orca.mark()
+    try:
+        press_for_focus(KEY_SPACE, "Space", GROUP_PANEL_NAME, journal)
+        for what, phrase in (("the title", GROUP_DIALOG_NAME), ("the name of the focused panel", GROUP_PANEL_NAME)):
+            orca.wait_for_phrase(
+                phrase,
+                mark=speech_before,
+                what="Orca to say %s, '%s', after the dialog '%s' opened" % (what, phrase, GROUP_DIALOG_NAME),
+                journal=journal,
+            )
+    finally:
+        close_dialog(app, journal)
 
 
 def _event_since(journal, start, event_type, name):

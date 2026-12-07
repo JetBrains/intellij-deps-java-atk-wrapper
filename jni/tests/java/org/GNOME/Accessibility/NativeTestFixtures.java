@@ -39,6 +39,7 @@ import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JRootPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.JTree;
@@ -205,6 +206,11 @@ final class NativeTestFixtures {
     static AccessibleContext listItem() throws Exception {
         return onEdt(() -> new JList<>(new String[] {"first", "second"})
                 .getAccessibleContext().getAccessibleChild(0).getAccessibleContext());
+    }
+
+    /** A root pane, as each Swing window has one. */
+    static AccessibleContext rootPane() throws Exception {
+        return onEdt(() -> new JRootPane().getAccessibleContext());
     }
 
     /** The contexts of the menu "File" in a menu bar and of its item "Open", in this order. */

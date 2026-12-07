@@ -157,6 +157,22 @@ static void test_tree_node_is_focusable_tree_item(void) {
 }
 
 /*
+ * The root pane of a Swing window is a panel for ATK, not a root pane
+ * (IJPL-264112). Each Swing window has a JRootPane between the window and its
+ * content. Orca 50 presents a root pane as a container of the focus, with an
+ * empty phrase, and then leaves out the name of a panel that gets the focus.
+ * It skips a panel without a name.
+ */
+static void test_root_pane_is_panel(void) {
+    jobject context = jaw_test_fixture(
+        "rootPane", "()Ljavax/accessibility/AccessibleContext;");
+    AtkObject *object = jaw_test_atk_object(context);
+
+    g_assert_nonnull(object);
+    g_assert_cmpint(atk_object_get_role(object), ==, ATK_ROLE_PANEL);
+}
+
+/*
  * The parent of a menu item is the ATK object of its JMenu, not of the
  * JPopupMenu that holds it (IJPL-242397). The Java unit tests check the upcall
  * get_accessible_parent; this test checks that the native layer finds the ATK
@@ -676,6 +692,7 @@ int main(int argc, char **argv) {
                  test_list_item_is_focusable_list_item);
     jaw_test_add("/jaw/object/tree-node-is-focusable-tree-item",
                  test_tree_node_is_focusable_tree_item);
+    jaw_test_add("/jaw/object/root-pane-is-panel", test_root_pane_is_panel);
     jaw_test_add("/jaw/object/menu-item-parent-is-menu",
                  test_menu_item_parent_is_menu);
     jaw_test_add("/jaw/object/name-with-non-bmp-character",
