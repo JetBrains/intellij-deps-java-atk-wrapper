@@ -770,7 +770,9 @@ jaw_util_get_atk_role_from_AccessibleContext(jobject jAccessibleContext) {
             }
         }
     } else if (ROLE_IS(jniEnv, ac_role, ROOT_PANE)) {
-        result = ATK_ROLE_ROOT_PANE;
+        // A screen reader takes a panel without a name for a layout
+        // container. It presents a root pane as a container of the focus.
+        result = ATK_ROLE_PANEL;
     } else if (ROLE_IS(jniEnv, ac_role, ROW_HEADER)) {
         result = ATK_ROLE_ROW_HEADER;
     } else if (ROLE_IS(jniEnv, ac_role, RULER)) {
