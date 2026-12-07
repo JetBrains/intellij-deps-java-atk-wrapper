@@ -629,6 +629,51 @@ def _press_and_listen_to_list(journal, orca, key, key_name, item, count_phrase):
     )
 
 
+def _press_and_count_item(journal, orca, key, key_name, item):
+    """Presses an arrow key in the list that narrows and returns the phrases of Orca with the new selected item."""
+    events_before = len(journal.events)
+    speech_before = orca.mark()
+
+    press(key)
+
+    wait_for(
+        lambda: _event_since(journal, events_before, ACTIVE_DESCENDANT_CHANGED, NARROWING_LIST_NAME),
+        "%s from the list after the key %s" % (ACTIVE_DESCENDANT_CHANGED, key_name),
+        journal=journal,
+    )
+    orca.wait_for_phrase(
+        item,
+        mark=speech_before,
+        what="key %s: Orca to say '%s', the selected item" % (key_name, item),
+        journal=journal,
+    )
+    # Orca handles the change of the selection after the active descendant, so wait for it too.
+    orca.wait_until_quiet()
+    return [phrase for phrase in orca.since(speech_before) if item in phrase.lower()]
+
+
+def test_orca_says_item_once_when_arrow_key_moves_selection_of_list(app, journal, orca):
+    """Checks: when an arrow key moves the selection of a list in focus, Orca says the new selected item once.
+
+    Why (Swing, Orca, wrapper): a `JList` makes a new object for a row each time it is asked. It reports the
+    new row as the active descendant and then a change of the selection. Orca asks for the selected child at
+    the second event. Orca 46 took two objects with the same role, name and position for one object. Orca 47
+    removed that check (https://gitlab.gnome.org/GNOME/orca/-/issues/521) and compares by identity: Orca 50
+    took the new object of the same row for a new focus, stopped its speech and said the item again
+    (IJPL-264110). The wrapper now answers with the object that it reported as the active descendant. The
+    unit tests check the answer of the wrapper; only here Orca itself decides what it says.
+
+    The test leaves the list as the tests below need it: the list has the focus and its first row is selected.
+    """
+    _focus_narrowing_list_on_its_first_row(app, journal, orca)
+
+    second = _press_and_count_item(journal, orca, KEY_RIGHT, "Right", NARROWING_LIST_SECOND_ROW)
+    first = _press_and_count_item(journal, orca, KEY_LEFT, "Left", NARROWING_LIST_FIRST_ROW)
+
+    assert len(second) == 1, "Orca said the item of the key Right more than once: %r" % second
+    assert len(first) == 1, "Orca said the item of the key Left more than once: %r" % first
+
+
 def test_orca_says_item_and_item_count_when_new_element_comes_into_selected_row(app, journal, orca):
     """Checks: when a list puts another element into its selected row, loses an item and reports the row as the
     active descendant again, Orca says the new element and the number of items that are left, and the wrapper

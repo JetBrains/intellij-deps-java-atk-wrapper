@@ -22,9 +22,11 @@ package org.GNOME.Accessibility;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.event.KeyEvent;
+import java.lang.reflect.Method;
 import java.util.List;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
@@ -128,6 +130,22 @@ class JListPresentationTest extends AtkTestBase {
     /** Waits for the presentation that the wrapper posted to the EDT, if it posted one. */
     private void settle() throws Exception {
         onEdt(() -> null);
+    }
+
+    /** Calls the {@code ref_selection} upcall from the test thread, as the native layer does from the GLib thread. */
+    private AccessibleContext selectedChild(int index) throws ReflectiveOperationException {
+        AtkSelection selection = (AtkSelection) invokeStatic(AtkSelection.class, "create_atk_selection",
+                new Class<?>[] {AccessibleContext.class}, listContext);
+        Method method = AtkSelection.class.getDeclaredMethod("ref_selection", int.class);
+        method.setAccessible(true);
+        return (AccessibleContext) method.invoke(selection, index);
+    }
+
+    /** The context that the last {@code active-descendant-changed} of the list reported. */
+    private AccessibleContext reportedActiveDescendant() {
+        List<RecordingNativeBridge.Call> reports = bridge.signals(AtkSignal.OBJECT_ACTIVE_DESCENDANT_CHANGED);
+        assertFalse(reports.isEmpty(), () -> "calls: " + bridge.calls());
+        return (AccessibleContext) ((List<?>) reports.get(reports.size() - 1).args().get(1)).get(0);
     }
 
     // The model changes after a key.
@@ -553,6 +571,88 @@ class JListPresentationTest extends AtkTestBase {
 
         assertEquals(1, bridge.signals(AtkSignal.OBJECT_ACTIVE_DESCENDANT_CHANGED).size(), () -> "calls: " + bridge.calls());
         assertTrue(bridge.calls("focusNotify").isEmpty(), () -> "calls: " + bridge.calls());
+    }
+
+    // IJPL-264110: the selected child of the list.
+
+    /**
+     * Checks: after an arrow key, the selected child that the wrapper gives for the list is the context that it
+     * reported as the active descendant, not a new context of the same row.
+     * <p>
+     * Why (Swing, Orca): {@code AccessibleJList.getAccessibleSelection} makes a new context for the row, and a
+     * new context gets a new ATK object. Orca asks for the selected child after {@code selection-changed}.
+     * Orca 46 took two objects with the same role, name and position for one object. Orca 47 removed that
+     * check (https://gitlab.gnome.org/GNOME/orca/-/issues/521) and compares by identity: Orca 50 took the new
+     * object for a new focus, stopped its speech and said the row again.
+     */
+    @Test
+    void selectedChildIsTheReportedActiveDescendant() throws Exception {
+        change(() -> list.setSelectedIndex(1));
+        settle();
+        AccessibleContext reported = reportedActiveDescendant();
+
+        assertSame(reported, selectedChild(0));
+        assertSame(reported, selectedChild(0));
+    }
+
+    /**
+     * Checks: in a list with two selected rows, only the row of the active descendant keeps its context.
+     * <p>
+     * Why (wrapper): the wrapper knows one object that the assistive technology has in focus, the last active
+     * descendant. Each other row has no reported object, so Swing makes its context as before.
+     */
+    @Test
+    void onlyTheRowOfTheActiveDescendantKeepsItsContext() throws Exception {
+        change(() -> list.setSelectionInterval(0, 1));
+        settle();
+        AccessibleContext reported = reportedActiveDescendant();
+
+        assertEquals("print", onEdt(reported::getAccessibleName));
+        assertNotSame(reported, selectedChild(0));
+        assertSame(reported, selectedChild(1));
+    }
+
+    /**
+     * Checks: when the model puts another element into the selected row with no report from the list, the
+     * selected child is a new context.
+     * <p>
+     * Why (Orca, wrapper): the reported context then has the name of the new element. A new object is how an
+     * assistive technology that compares by identity learns that the row has another element.
+     */
+    @Test
+    void selectedChildWithNewNameIsNewContext() throws Exception {
+        change(() -> list.setSelectedIndex(1));
+        settle();
+        AccessibleContext reported = reportedActiveDescendant();
+
+        change(() -> model.set(1, "printf"));
+
+        AccessibleContext selected = selectedChild(0);
+        assertNotSame(reported, selected);
+        assertEquals("printf", onEdt(selected::getAccessibleName));
+    }
+
+    /**
+     * Checks: after a presentation of the list, the selected child is a new context, also for the row of the
+     * reported active descendant.
+     * <p>
+     * Why (Orca, wrapper): the presentation starts with the focus of the list. Orca 47 and later then ask for
+     * the selected child and say it only when it is not the object that they have in focus. With the reported
+     * context as the answer, Orca 50 said the number of items and not the selected item.
+     */
+    @Test
+    void selectedChildAfterAPresentationIsNewContext() throws Exception {
+        change(() -> list.setSelectedIndex(1));
+        settle();
+        AccessibleContext reported = reportedActiveDescendant();
+        bridge.clear();
+
+        pressKey();
+        change(() -> model.remove(2));
+        settle();
+
+        assertEquals(presentation(), focusAndActiveDescendantCalls(), () -> "calls: " + bridge.calls());
+        assertNotSame(reported, selectedChild(0));
     }
 
     /**
