@@ -1326,10 +1326,8 @@ public class AtkWrapper {
             if (oldSourceContext != null) {
                 AccessibleRole role = oldSourceContext.getAccessibleRole();
                 if (role == AccessibleRole.MENU || role == AccessibleRole.MENU_ITEM) {
-                    String jrootpane = "javax.swing.JRootPane$AccessibleJRootPane";
-                    String name = eventSourceContext.getClass().getName();
-
-                    if (jrootpane.compareTo(name) == 0) {
+                    // By the role, not by the class: a root pane can have a context class of its own.
+                    if (eventSourceContext.getAccessibleRole() == AccessibleRole.ROOT_PANE) {
                         oldPaneContextRef = referenceOf(eventSourceContext);
                         return;
                     }
