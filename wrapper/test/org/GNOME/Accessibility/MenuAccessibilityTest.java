@@ -29,6 +29,7 @@ import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
+import javax.swing.JRootPane;
 import javax.swing.MenuElement;
 import javax.swing.MenuSelectionManager;
 import javax.swing.event.ChangeListener;
@@ -251,6 +252,95 @@ class MenuAccessibilityTest extends AtkTestBase {
         });
 
         assertTrue(bridge.calls("focusNotify").isEmpty(), () -> "focus events: " + bridge.calls("focusNotify"));
+    }
+
+    // IJPL-264112
+
+    /**
+     * Checks: when a root pane gets the focus after a menu, the wrapper reports the focus of the menu and not the
+     * focus of the root pane.
+     * <p>
+     * Why (Swing, Orca, wrapper): Swing gives the keyboard focus to the root pane while a menu is open. An
+     * assistive technology that gets this focus moves from the menu to the root pane and interrupts the
+     * announcement of the menu, so the wrapper drops it. Orca up to 48 also ignored such a focus itself, by the
+     * role {@code root pane} of its source. ATK no longer gets that role for a root pane (IJPL-264112), so only
+     * the wrapper drops it now.
+     */
+    @Test
+    void theFocusOfARootPaneAfterAMenuIsNotReported() throws Exception {
+        JRootPane rootPane = onEdt(JRootPane::new);
+
+        onEdt(() -> {
+            AtkWrapper.dispatchFocusEvent(fileMenu);
+            AtkWrapper.dispatchFocusEvent(rootPane);
+            return null;
+        });
+
+        List<RecordingNativeBridge.Call> focus = bridge.calls("focusNotify");
+        assertEquals(1, focus.size(), () -> "focus events: " + focus);
+        assertSame(fileMenu.getAccessibleContext(), focus.get(0).context());
+    }
+
+    /**
+     * Checks: the focus of a root pane after a menu is not reported also when the accessible context of the root
+     * pane is a subclass of {@code JRootPane.AccessibleJRootPane}.
+     * <p>
+     * Why (Swing, wrapper): see {@link #theFocusOfARootPaneAfterAMenuIsNotReported}. The wrapper knew a root
+     * pane by the class name of its context, so it reported the root pane of an application that has a context
+     * class of its own. It now knows a root pane by its accessible role, which such a context keeps.
+     */
+    @Test
+    void theFocusOfARootPaneWithItsOwnContextClassAfterAMenuIsNotReported() throws Exception {
+        JRootPane rootPane = onEdt(OwnContextRootPane::new);
+
+        onEdt(() -> {
+            AtkWrapper.dispatchFocusEvent(fileMenu);
+            AtkWrapper.dispatchFocusEvent(rootPane);
+            return null;
+        });
+
+        List<RecordingNativeBridge.Call> focus = bridge.calls("focusNotify");
+        assertEquals(1, focus.size(), () -> "focus events: " + focus);
+        assertSame(fileMenu.getAccessibleContext(), focus.get(0).context());
+    }
+
+    /**
+     * Checks: when a root pane gets the focus after a component that is not a menu, the wrapper reports the
+     * focus of the root pane.
+     * <p>
+     * Why (wrapper): the wrapper drops the focus of a root pane only behind a menu, see
+     * {@link #theFocusOfARootPaneAfterAMenuIsNotReported}. An application can give the focus to a root pane
+     * itself, and an assistive technology then must know that the component before no longer has it.
+     */
+    @Test
+    void theFocusOfARootPaneAfterAButtonIsReported() throws Exception {
+        JRootPane rootPane = onEdt(OwnContextRootPane::new);
+        JButton button = onEdt(() -> new JButton("More"));
+
+        onEdt(() -> {
+            AtkWrapper.dispatchFocusEvent(button);
+            AtkWrapper.dispatchFocusEvent(rootPane);
+            return null;
+        });
+
+        List<RecordingNativeBridge.Call> focus = bridge.calls("focusNotify");
+        assertEquals(2, focus.size(), () -> "focus events: " + focus);
+        assertSame(button.getAccessibleContext(), focus.get(0).context());
+        assertSame(rootPane.getAccessibleContext(), focus.get(1).context());
+    }
+
+    /** A root pane whose accessible context has a class of its own, as the root pane of an application can. */
+    private static final class OwnContextRootPane extends JRootPane {
+        @Override
+        public AccessibleContext getAccessibleContext() {
+            if (accessibleContext == null) {
+                accessibleContext = new AccessibleOwnContextRootPane();
+            }
+            return accessibleContext;
+        }
+
+        private final class AccessibleOwnContextRootPane extends AccessibleJRootPane {
+        }
     }
 
     /**
