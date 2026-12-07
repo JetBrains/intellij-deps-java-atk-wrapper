@@ -125,7 +125,9 @@ public class AtkSelection {
             if (selectedChild == null) {
                 return null;
             }
-            AccessibleContext selectedChildAccessibleContext = selectedChild.getAccessibleContext();
+            // The row that the wrapper reported as the active descendant keeps its object, see reportedContextOf.
+            AccessibleContext selectedChildAccessibleContext =
+                    AtkWrapper.reportedContextOf(selectedChild.getAccessibleContext());
             if (selectedChildAccessibleContext != null) {
                 AtkWrapperDisposer.getInstance().addRecord(selectedChildAccessibleContext);
             }
