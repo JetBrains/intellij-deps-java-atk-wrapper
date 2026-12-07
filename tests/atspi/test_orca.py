@@ -89,6 +89,17 @@ QUESTION_ONE_BUTTON_NAME = "Answer one"
 QUESTION_TWO_NAME = "Question two"
 QUESTION_TWO_BUTTON_NAME = "Answer two"
 
+# The dialog of a group of AtspiTestApp, see SHOW_GROUP_BUTTON and the constants below it there: the button of
+# the window that opens the dialog, the title of the dialog, and the name of its panel, which has the focus.
+SHOW_GROUP_NAME = "Show group"
+GROUP_DIALOG_NAME = "Product"
+GROUP_PANEL_NAME = "Import choices"
+
+# The button of AtspiTestApp that gives the focus to the root pane of the window, and the label of the window
+# that names no component, see FOCUS_ROOT_PANE_BUTTON and WINDOW_NOTE there.
+FOCUS_ROOT_PANE_NAME = "Focus root pane"
+WINDOW_NOTE = "Drafts are kept overnight"
+
 # The two text fields of AtspiTestApp, see PLAIN_TEXT_FIELD_NAME and EDITOR_TEXT_FIELD_NAME there: Swing erases a
 # character of the first one itself, the application erases a character of the second one in a
 # KeyEventDispatcher, as an application that handles its own shortcuts does. Each test puts the text FIELD_TEXT
@@ -433,6 +444,99 @@ def test_orca_announces_dialog_that_follows_another_dialog(app, journal, orca):
             )
     finally:
         _close_question_dialogs(app, journal)
+
+
+def test_orca_says_name_of_panel_that_has_focus_when_dialog_opens(app, journal, orca):
+    """Checks: when a dialog opens with the focus on a named panel, Orca says the title of the dialog and the
+    name of the panel.
+
+    Why (Swing, Orca, wrapper): each Swing window has a root pane between the window and its content. Orca 50
+    says the containers between the old focus and the new one, and it leaves out the ones it takes for layout
+    containers. A root pane was not one of them. For a root pane it made an empty phrase, and `_generate_panel`
+    leaves out the name of the panel when a phrase of a container is there, also an empty one. So Orca said
+    the title of the dialog and nothing for the panel (IJPL-264112). The wrapper now reports a root pane with
+    the unknown role, which Orca takes for a layout container. The native tests check the role; only here Orca
+    itself decides what it says. Orca 46.1 says the name of the panel also for a root pane with its own role,
+    so there this test passes without the change.
+    """
+    button = wait_for(
+        lambda: find_descendant(app.frame, SHOW_GROUP_NAME),
+        "setup: the button '%s' below the frame" % SHOW_GROUP_NAME,
+        journal=journal,
+    )
+    give_focus(button, SHOW_GROUP_NAME, journal)
+    # Orca says the focus change of the setup late. The dialog opens when Orca is done with it.
+    orca.wait_until_quiet()
+    speech_before = orca.mark()
+    try:
+        press_for_focus(KEY_SPACE, "Space", GROUP_PANEL_NAME, journal)
+        for what, phrase in (("the title", GROUP_DIALOG_NAME), ("the name of the focused panel", GROUP_PANEL_NAME)):
+            orca.wait_for_phrase(
+                phrase,
+                mark=speech_before,
+                what="Orca to say %s, '%s', after the dialog '%s' opened" % (what, phrase, GROUP_DIALOG_NAME),
+                journal=journal,
+            )
+    finally:
+        close_dialog(app, journal)
+
+
+def test_orca_does_not_read_labels_of_window_when_root_pane_gets_focus(app, journal, orca):
+    """Checks: when the root pane of the window gets the focus while no menu is open, Orca does not say a label
+    of the window that names no component.
+
+    Why (Swing, Orca, wrapper): an application can give the focus to the root pane of a window, and the root
+    pane holds the whole content of the window. Orca 50 presents a panel that gets the focus by its name and by
+    the labels below it that name no component, so for a root pane with the role of a panel Orca 50.3 read
+    such a label of the window. The wrapper reports a root pane with the unknown role (IJPL-264112), which Orca
+    presents by its name only: it says nothing for a root pane, which has no name. With the role of a root pane
+    Orca said `root pane` here, so this test passes also without the change of the role. The test listens
+    until Orca says the next component that gets the focus: what Orca makes of the root pane comes before that.
+    """
+    button = wait_for(
+        lambda: find_descendant(app.frame, FOCUS_ROOT_PANE_NAME),
+        "setup: the button '%s' below the frame" % FOCUS_ROOT_PANE_NAME,
+        journal=journal,
+    )
+    first_button = wait_for(
+        lambda: find_descendant(app.frame, BUTTON_NAME),
+        "setup: the button '%s' below the frame" % BUTTON_NAME,
+        journal=journal,
+    )
+    # The root pane is the only child of a Swing window. It has no name, so the test knows it by its place.
+    root_pane = app.frame.get_child_at_index(0)
+    give_focus(button, FOCUS_ROOT_PANE_NAME, journal)
+    # Orca says the focus change of the setup late. The root pane gets the focus when Orca is done with it.
+    orca.wait_until_quiet()
+    speech_before = orca.mark()
+    events_before = len(journal.events)
+    try:
+        press(KEY_SPACE)
+        wait_for(
+            lambda: [
+                event for event in journal.events[events_before:]
+                if event.type.startswith(FOCUSED) and event.source == root_pane and event.detail1 == 1
+            ],
+            "%s from the root pane of the window after the key Space on the button '%s'"
+            % (FOCUSED, FOCUS_ROOT_PANE_NAME),
+            journal=journal,
+        )
+        # Orca takes an event from its queue after the event is on the bus, and it drops the focus of a
+        # component that has lost the focus by then. So the root pane keeps the focus until Orca is quiet.
+        orca.wait_until_quiet()
+        assert has_focus(root_pane), "the root pane of the window lost the focus before Orca was done with it"
+        give_focus(first_button, BUTTON_NAME, journal)
+        orca.wait_for_phrase(
+            BUTTON_NAME,
+            mark=speech_before,
+            what="Orca to say the button '%s', which got the focus after the root pane" % BUTTON_NAME,
+            journal=journal,
+        )
+        read_labels = [said for said in orca.since(speech_before) if WINDOW_NOTE.lower() in said.lower()]
+        assert not read_labels, "Orca read the label '%s' of the window for the root pane that got the focus: %r" % (
+            WINDOW_NOTE, orca.since(speech_before))
+    finally:
+        give_focus(first_button, BUTTON_NAME, journal)
 
 
 def _event_since(journal, start, event_type, name):
