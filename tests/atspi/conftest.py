@@ -80,6 +80,10 @@ DIALOG_ONLY = "dialog-only"
 FIRST_DIALOG_NAME = "First dialog"
 FIRST_DIALOG_BUTTON_NAME = "Continue"
 
+# AtspiTestApp with this argument shows only two dialogs, the second one when the first one closes, see
+# AtspiTestApp.TWO_DIALOGS_ONLY.
+TWO_DIALOGS_ONLY = "two-dialogs-only"
+
 # The assistive technology class that the JDK loads, as in accessibility.properties.
 WRAPPER_CLASS = "org.GNOME.Accessibility.AtkWrapper"
 
