@@ -19,6 +19,7 @@
 #                           built with configure --enable-sanitizers
 #
 # Packages on Ubuntu: xvfb xauth dbus at-spi2-core gir1.2-atspi-2.0 python3-gi python3-pytest openbox x11-utils.
+# The tests of what Orca says also need orca and gir1.2-gtk-3.0.
 #
 # A run empties ATSPI_BUILD_DIR and ATSPI_LOG_DIR first. Each must be new, empty or of an earlier run.
 
@@ -28,7 +29,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 # The second pass, inside the X server and the session bus that the first pass started.
 if test "${1:-}" = "--inside-session"; then
-    openbox >"$ATSPI_LOG_DIR/openbox.log" 2>&1 &
+    # The configuration makes the window manager give the focus to every new window, see openbox-rc.xml.
+    openbox --config-file "$here/openbox-rc.xml" >"$ATSPI_LOG_DIR/openbox.log" 2>&1 &
     window_manager=$!
     trap 'kill "$window_manager" 2>/dev/null || :' EXIT
 

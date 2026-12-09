@@ -186,6 +186,13 @@ public final class AtspiTestApp {
     static final String FIRST_DIALOG_TITLE = "First dialog";
     static final String FIRST_DIALOG_BUTTON = "Continue";
 
+    /**
+     * The argument that makes the application run {@link #twoDialogsOnly()} and not show the test window, and how
+     * long the application waits between its two dialogs.
+     */
+    static final String TWO_DIALOGS_ONLY = "two-dialogs-only";
+    private static final int PAUSE_BETWEEN_DIALOGS_MS = 300;
+
     private AtspiTestApp() {
     }
 
@@ -200,6 +207,10 @@ public final class AtspiTestApp {
         }
         if (args.length > 0 && args[0].equals(DIALOG_ONLY)) {
             dialogOnly();
+            return;
+        }
+        if (args.length > 0 && args[0].equals(TWO_DIALOGS_ONLY)) {
+            twoDialogsOnly();
             return;
         }
         SwingUtilities.invokeLater(() -> {
@@ -600,6 +611,23 @@ public final class AtspiTestApp {
         while (System.in.read() != -1) {
             // Skip what the test wrote.
         }
+        System.exit(0);
+    }
+
+    /**
+     * Shows the two question dialogs of {@link #askTwoQuestions} without an owner as the only windows, the second
+     * one {@link #PAUSE_BETWEEN_DIALOGS_MS} after the first one closed, and exits when the second one closes.
+     * <p>
+     * This is an application that asks two questions before it opens its first window. Between the two dialogs
+     * the application has no window and does some work. In that time the window manager gives the focus to a
+     * window of another application, and a screen reader presents that window.
+     */
+    private static void twoDialogsOnly() throws Exception {
+        SwingUtilities.invokeAndWait(
+                () -> questionDialog(null, QUESTION_ONE_TITLE, QUESTION_ONE_BUTTON).setVisible(true));
+        Thread.sleep(PAUSE_BETWEEN_DIALOGS_MS);
+        SwingUtilities.invokeAndWait(
+                () -> questionDialog(null, QUESTION_TWO_TITLE, QUESTION_TWO_BUTTON).setVisible(true));
         System.exit(0);
     }
 }

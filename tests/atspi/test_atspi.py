@@ -103,31 +103,39 @@ def test_application_is_on_the_bus(app):
     assert app.frame.get_name() == FRAME_NAME
 
 
-def test_active_window_is_reported_before_the_focus(app, journal):
+def test_active_window_is_reported_after_the_focus(app, journal):
     """Checks: when a new window becomes active, the bus delivers `object:state-changed:active` with the value 1
-    and the frame as its source, before the first focus event of a component of the window.
+    and the frame as its source, after the focus events of the component of the window that has the focus.
 
     Why (Swing, wrapper, Orca): AWT fires no accessible event when a window becomes active, and a Swing window
     has the state `active` only while one of its components has the focus
     (`Window.AccessibleAWTWindow.getAccessibleStateSet`). The wrapper therefore sends the state change at the
-    first focus event in the active window, before the focus notification. Orca 50 presents a window for this
-    event when the window has the state and is not yet its active window (`_on_active_changed` in
-    `scripts/default.py`); a focus event that comes first makes it the active window, see
-    `test_orca_announces_the_first_dialog_of_an_application` in test_orca.py. Only a real window manager
-    activates a window.
+    first focus event in the active window. It sends it behind that focus event (IJPL-262205): Orca 46.1 makes
+    a script active for the state change only when the source is a frame (`_isActivatableEvent` in
+    `event_manager.py`), so after another application took its active script away, the focus of the component
+    must make the script active, see
+    `test_orca_announces_dialog_that_follows_dialog_of_application_without_window` in test_orca.py. The focus
+    reaches the bus twice, from the wrapper and from the state `focused` of Swing, and Orca drops the first of
+    two equal events in its queue, so the state change comes behind both. Only a real window manager activates
+    a window.
     """
     activation = wait_for(
         lambda: journal.find(ACTIVE, role=Atspi.Role.FRAME, name=FRAME_NAME, detail1=1),
         "%s with the value 1 from the frame" % ACTIVE,
         journal=journal,
     )
-    focus = wait_for(
-        lambda: journal.find(FOCUSED, name=BUTTON_NAME, detail1=1),
-        "%s from the button '%s'" % (FOCUSED, BUTTON_NAME),
-        journal=journal,
+    focus_events = [
+        index for index, event in enumerate(journal.events)
+        if event.type == FOCUSED and event.name == BUTTON_NAME and event.detail1 == 1
+    ]
+    assert focus_events, "no %s from the button '%s':\n%s" % (FOCUSED, BUTTON_NAME, journal.dump())
+    assert journal.events.index(activation) > focus_events[0], (
+        "%s came before the focus event of the button '%s':\n%s" % (ACTIVE, BUTTON_NAME, journal.dump())
     )
-    assert journal.events.index(activation) < journal.events.index(focus), (
-        "%s came after the focus event of the button '%s':\n%s" % (ACTIVE, BUTTON_NAME, journal.dump())
+    later_focus = [index for index in focus_events if index > journal.events.index(activation)]
+    assert not later_focus, (
+        "a focus event of the button '%s' came after %s, and Orca drops the earlier one:\n%s"
+        % (BUTTON_NAME, ACTIVE, journal.dump())
     )
 
 
@@ -138,7 +146,7 @@ def test_window_activation_event_is_not_sent(app, journal):
     grabs at each `window:activate` and `window:deactivate`, and it has no X error handler for the window that
     it leaves. AWT destroys the X window of a closed dialog before it dispatches the deactivation, and Orca
     50.3 then ended with the X error `BadWindow` (IJPL-261986). The state change of
-    `test_active_window_is_reported_before_the_focus` takes the place of the event.
+    `test_active_window_is_reported_after_the_focus` takes the place of the event.
 
     May change when: libatspi handles that X error. The windows of the wrapper can then implement `AtkWindow`
     and send the `window:` events, and this test goes away.
@@ -677,7 +685,7 @@ def test_announcements_of_the_application_are_on_the_bus(app, journal):
 def test_window_reports_each_loss_and_return_of_the_activation(app, journal, text_field):
     """Checks: when a window of another application takes the activation, the frame delivers
     `object:state-changed:active` with the value 0. When the frame is active again, it delivers the value 1
-    again, before the focus event of the text field, its component with the focus.
+    again, after the focus event of the text field, its component with the focus.
 
     Why (wrapper, Orca): the wrapper sends the value 1 once for each activation, so it forgets the window at
     WINDOW_DEACTIVATED; otherwise the second activation sends nothing. Orca 50 drops its active window for the
@@ -738,8 +746,8 @@ def test_window_reports_each_loss_and_return_of_the_activation(app, journal, tex
         "%s from the text field '%s' after the second application exited" % (FOCUSED, TEXT_FIELD_NAME),
         journal=journal,
     )
-    assert journal.events.index(activation) < journal.events.index(focus), (
-        "%s came after the focus event of the text field '%s':\n%s" % (ACTIVE, TEXT_FIELD_NAME, journal.dump())
+    assert journal.events.index(activation) > journal.events.index(focus), (
+        "%s came before the focus event of the text field '%s':\n%s" % (ACTIVE, TEXT_FIELD_NAME, journal.dump())
     )
 
 

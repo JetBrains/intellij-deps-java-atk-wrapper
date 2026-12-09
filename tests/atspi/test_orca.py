@@ -23,6 +23,7 @@ They assert on parts of a phrase, not on whole phrases: the wording differs betw
 import os
 import shutil
 import subprocess
+import sys
 
 import gi
 import pytest
@@ -33,8 +34,9 @@ from gi.repository import Atspi  # noqa: E402
 from conftest import (
     DIALOG_CANCEL_NAME, DIALOG_CHECK_BOX_NAME, DIALOG_ENABLE_NAME, DIALOG_MESSAGE, DIALOG_NAME, DIALOG_ONLY,
     FIRST_DIALOG_BUTTON_NAME, FIRST_DIALOG_NAME, FRAME_NAME, KEY_BACKSPACE, KEY_DOWN, KEY_END, KEY_ESCAPE, KEY_F10,
-    KEY_LEFT, KEY_Q, KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_X, KEY_Z, STARTUP_TIMEOUT_S, close_dialog, find_descendant,
-    focus_show_dialog_button, give_focus, has_focus, late_wrapper_application, press, press_for_focus,
+    KEY_LEFT, KEY_Q, KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_X, KEY_Z, STARTUP_TIMEOUT_S, TWO_DIALOGS_ONLY, close_dialog,
+    find_descendant, focus_show_dialog_button, give_focus, has_focus, late_wrapper_application, press,
+    press_for_focus,
     start_application, wait_for, window_is_active,
 )
 from orca_speech import start_orca
@@ -126,6 +128,27 @@ NARROWING_LIST_COUNT_AFTER_Z = "list with 2 items"
 HTML_PANE_NAME = "Read-only HTML"
 HTML_PANE_TEXT = "Copy finished without errors"
 
+# A window of GTK 3 with one button, as the window of a terminal that an application was started from. GTK
+# reports `window:activate` and `window:deactivate` for it, which the wrapper does not do for a Swing window.
+# The names have no word of a dialog of AtspiTestApp.
+NEIGHBOR_WINDOW_NAME = "Neighbor window"
+NEIGHBOR_WINDOW_SCRIPT = '''\
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+
+window = Gtk.Window(title=sys.argv[1])
+window.add(Gtk.Button(label="Neighbor"))
+window.connect("destroy", Gtk.main_quit)
+window.show_all()
+Gtk.main()
+'''
+WINDOW_ACTIVATED = "window:activate"
+WINDOW_DEACTIVATED = "window:deactivate"
+
 
 @pytest.fixture(scope="module")
 def orca(app, journal):
@@ -173,8 +196,8 @@ def _start_window_without_accessibility():
     return process
 
 
-# The test below must stay the first one of this file, before a test starts the fixture `app`: pytest runs the
-# tests of a file in their order.
+# The two tests below must stay the first ones of this file, before a test starts the fixture `app`: pytest runs
+# the tests of a file in their order.
 
 
 def test_orca_announces_the_first_dialog_of_an_application(journal):
@@ -185,9 +208,13 @@ def test_orca_announces_the_first_dialog_of_an_application(journal):
     comes from inside it. For a focus event, Orca 50 names the windows above the component only relative to its
     previous focus; without one, it takes the window of the new focus in its place (`locus_of_focus_changed` in
     `scripts/default.py`) and names only the component. Orca presents a window itself for
-    `object:state-changed:active`, which the wrapper sends for the active window before that focus event, see
-    `test_active_window_is_reported_before_the_focus` in test_atspi.py. An IDE that restarts into the wizard of
-    its first start is this case (IJPL-261986).
+    `object:state-changed:active`, which the wrapper sends for the active window, see
+    `test_active_window_is_reported_after_the_focus` in test_atspi.py. An application that starts with a dialog
+    is this case (IJPL-261986).
+
+    May change when: the test runs with Orca 49 or later. The wrapper sends the state change after the focus
+    event (IJPL-262205), and Orca 49 then has the dialog as its focus already when the state change comes, so
+    by its sources it would name only the button. The test passes with Orca 46.1.
 
     Why (test setup): the test has an Orca and an application of its own. The window of the fixture `app` would
     give Orca a previous focus, so a window of `xev`, which is not on the AT-SPI bus, has the X focus when Orca
@@ -242,6 +269,118 @@ def test_orca_announces_the_first_dialog_of_an_application(journal):
                 process.wait()
         focus_holder.kill()
         focus_holder.wait()
+
+
+def _start_neighbor_window(journal):
+    """Starts a GTK window of another application and waits until GTK reports that it is the active window."""
+    events_before = len(journal.events)
+    # Without GDK_BACKEND, GTK opens the window in the Wayland session of the user when there is one.
+    process = subprocess.Popen(
+        [sys.executable, "-c", NEIGHBOR_WINDOW_SCRIPT, NEIGHBOR_WINDOW_NAME],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=dict(os.environ, GDK_BACKEND="x11"),
+    )
+
+    def activated_or_exit():
+        if process.poll() is not None:
+            pytest.fail(
+                "setup: the GTK window exited with code %d; this test needs the package `gir1.2-gtk-3.0`:\n%s"
+                % (process.returncode, process.stderr.read().decode("utf-8", errors="replace"))
+            )
+        return journal.find(WINDOW_ACTIVATED, name=NEIGHBOR_WINDOW_NAME, start=events_before)
+
+    try:
+        wait_for(
+            activated_or_exit,
+            "setup: %s from the GTK window '%s'" % (WINDOW_ACTIVATED, NEIGHBOR_WINDOW_NAME),
+            timeout=STARTUP_TIMEOUT_S,
+            journal=journal,
+        )
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    return process
+
+
+def test_orca_announces_dialog_that_follows_dialog_of_application_without_window(journal):
+    """Checks: when an application that has no other window closes a dialog with a key and opens a second
+    dialog at once, and a window of another application is active between them, Orca says the title of the
+    second dialog and the name of its button.
+
+    Why (Orca, wrapper): this is an application started from a terminal that asks two questions in dialogs
+    before it has a window. When the first dialog closes, the window manager makes the terminal active, and the
+    second dialog takes that away at once. For `window:deactivate` of its active window less than a second
+    after a key, Orca 46.1 forgets its focus and has no active script (`onWindowDeactivated` in
+    `scripts/default.py`). It makes a script active for
+    `object:state-changed:active` only when the source is a frame (`_isActivatableEvent` in
+    `event_manager.py`), so for the dialog it took the dialog as its focus and said nothing. The focus event of
+    the button then made the script active, and Orca said the button only, because the dialog already was its
+    focus. Orca 46.1 names the dialog of a component that gets the focus when it has no focus before
+    (`_generateNewAncestors` in `speech_generator.py`), so the wrapper reports the focus of the component
+    before the state `active` of its window. The focus of a Swing component reaches the bus twice, and Orca
+    drops the first of two equal events in its queue (`_isObsoletedBy` in `event_manager.py`), so the state of
+    the window comes behind both.
+
+    Why (test setup): only a window that reports `window:deactivate` makes Orca forget its focus, and a Swing
+    window with the wrapper does not report it, so the window between the dialogs is one of GTK. The test
+    waits for that event after the key: without it the dialogs followed each other as in
+    `test_orca_announces_dialog_that_follows_another_dialog`.
+
+    The test has an Orca and an application of its own: the window of the fixture `app` would be a second
+    window that can get the focus between the dialogs. Orca stops before the application, as in
+    `test_orca_announces_the_first_dialog_of_an_application`.
+    """
+    orca_log_dir = os.path.join(os.environ["ATSPI_LOG_DIR"], "two-dialogs-orca")
+    os.makedirs(orca_log_dir)
+    neighbor = _start_neighbor_window(journal)
+    orca = None
+    process = None
+    try:
+        orca = start_orca(orca_log_dir)
+        events_before = len(journal.events)
+        process, output_path = start_application([TWO_DIALOGS_ONLY], subdirectory=TWO_DIALOGS_ONLY)
+
+        def first_button_focused_or_exit():
+            if process.poll() is not None:
+                pytest.fail("setup: the application exited with code %d, see %s" % (process.returncode, output_path))
+            return _focused_since(journal, events_before, QUESTION_ONE_BUTTON_NAME)
+
+        wait_for(
+            first_button_focused_or_exit,
+            "setup: %s from the button '%s' of the first dialog; if the wrapper did not start, %s says why"
+            % (FOCUSED, QUESTION_ONE_BUTTON_NAME, output_path),
+            timeout=STARTUP_TIMEOUT_S,
+            journal=journal,
+        )
+        # Orca says the first dialog late. The key comes when Orca is done with it, and more than a second
+        # after any key before it.
+        orca.wait_until_quiet()
+        speech_before = orca.mark()
+        events_before = len(journal.events)
+        press_for_focus(KEY_SPACE, "Space", QUESTION_TWO_BUTTON_NAME, journal)
+        wait_for(
+            lambda: journal.find(WINDOW_DEACTIVATED, name=NEIGHBOR_WINDOW_NAME, start=events_before),
+            "setup: %s from the GTK window '%s', which must be active between the two dialogs"
+            % (WINDOW_DEACTIVATED, NEIGHBOR_WINDOW_NAME),
+            journal=journal,
+        )
+        for what, phrase in (("the title", QUESTION_TWO_NAME), ("the focused button", QUESTION_TWO_BUTTON_NAME)):
+            orca.wait_for_phrase(
+                phrase,
+                mark=speech_before,
+                what="Orca to say %s, '%s', after the dialog '%s' opened behind a window of another application"
+                % (what, phrase, QUESTION_TWO_NAME),
+                journal=journal,
+            )
+    finally:
+        if orca is not None:
+            orca.stop()
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+        neighbor.kill()
+        neighbor.wait()
 
 
 def test_orca_announces_menu_navigation(app, journal, orca):
@@ -884,3 +1023,4 @@ def test_orca_announces_first_dialog_of_new_application(journal, orca):
     speech_before = orca.mark()
     with late_wrapper_application(journal):
         _wait_for_dialog_phrases(orca, speech_before, journal)
+

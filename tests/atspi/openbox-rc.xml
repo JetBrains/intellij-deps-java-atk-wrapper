@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The configuration of the window manager of the AT-SPI integration tests, see run.sh.
+
+  The rule gives the focus to every new window, as the window manager of a desktop does. Without it openbox
+  leaves a Swing dialog alone: the dialog asks to stay off the taskbar, and openbox does not give the focus to
+  such a window. The JDK then takes the focus itself, with the time of the last key that the application got.
+  The X server ignores that request when a window of another application got the focus after that key, so a
+  dialog that an application opens after such a window never got the focus.
+-->
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <applications>
+    <application class="*">
+      <focus>yes</focus>
+    </application>
+  </applications>
+</openbox_config>
