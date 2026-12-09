@@ -36,6 +36,7 @@ import javax.swing.JPopupMenu;
 import javax.swing.JTree;
 import javax.swing.MenuElement;
 import javax.swing.MenuSelectionManager;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.event.ChangeListener;
 import javax.swing.text.JTextComponent;
@@ -1076,8 +1077,10 @@ public class AtkWrapper {
             } else if (e instanceof FocusEvent) {
                 switch (e.getID()) {
                     case FocusEvent.FOCUS_GAINED:
-                        reportActiveWindow(KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow());
                         AtkWrapper.dispatchFocusEvent(e.getSource());
+                        // Later, when Swing has reported the state FOCUSED of the component, see reportActiveWindow.
+                        SwingUtilities.invokeLater(() -> reportActiveWindow(
+                                KeyboardFocusManager.getCurrentKeyboardFocusManager().getActiveWindow()));
                         break;
                     default:
                         break;
@@ -1266,8 +1269,17 @@ public class AtkWrapper {
     /**
      * Reports the state ACTIVE of the active window, once for each activation of the window.
      *
-     * <p>The caller reports the window before the focus of its component. The window then has a focus owner, so
-     * its state set contains ACTIVE, and a screen reader presents the window before the component.
+     * <p>The caller reports the window after the focus of its component. Orca 46 has no active script after
+     * another application reported {@code window:deactivate} less than a second after a key, and it makes a script
+     * active for a change of the state ACTIVE only when the source is a frame. For a dialog it then took the
+     * dialog as its focus without a word, and it did not name the dialog for the focus of the component that
+     * followed. The focus of a component makes the script active. Orca 46 has no focus before it then, and it names
+     * the dialog of the component.
+     *
+     * <p>The focus of a component reaches the bus twice: from {@link #dispatchFocusEvent} and from the state
+     * FOCUSED that Swing reports in a focus listener of the component. Orca drops the first of two equal events
+     * that wait in its queue, so the caller reports the window when the dispatch of the focus event is over,
+     * behind both.
      *
      * <p>This state change replaces the event {@code window:activate}. The X11 device of libatspi fails on that
      * event when the X server already destroyed the previous window, and the screen reader exits.
