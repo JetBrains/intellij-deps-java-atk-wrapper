@@ -196,6 +196,29 @@ def _write_version(executable, log_dir):
         log.write(version)
 
 
+def installed_orca_version():
+    """Returns the major and the minor version of the installed Orca as a tuple of ints, or None when `orca
+    --version` does not give one. For a test that is right only for some versions of Orca.
+
+    Orca 46 prints only the version, `46.1`. Orca 49 prints `Orca version 49.x, AT-SPI2 version: 2.y.z`
+    (`print_session_details` in `debugging_tools_manager.py`). Only stdout is read: run.sh sets
+    `G_MESSAGES_DEBUG=all`, and the debug messages of GLib on stderr have times such as `19:57:30.325`.
+    """
+    executable = shutil.which("orca")
+    if executable is None:
+        return None
+    try:
+        output = subprocess.run(
+            [executable, "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20
+        ).stdout.decode("utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(r"^(?:Orca version )?(\d+)\.(\d+)", output, re.MULTILINE)
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
 def start_orca(log_dir):
     """Starts Orca with settings of its own in `log_dir` and waits until it says its first phrase."""
     executable = shutil.which("orca")
